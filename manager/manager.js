@@ -138,19 +138,70 @@ document.addEventListener('DOMContentLoaded', async () => {
     $('impMsg').textContent = r && r.ok ? `「リスト：${r.list}」を用意しました。統合ブックのそのタブに直接貼るか、下に貼って「このリストに入れる」を押してください。` : 'リストを足せません：' + (r && r.error);
     loadHub();
   };
+  $('newAnkenTabMode').onchange = async () => {
+    const exist = $('newAnkenTabMode').value === 'exist';
+    $('newAnkenTabExistWrap').hidden = !exist;
+    if (exist && !$('newAnkenTab').options.length) {
+      const t = await send({ type: 'hub', action: 'tabs' }).catch(() => null);
+      const names = (t && t.ok ? t.both : []).filter((n) => !/雛形|プロンプト|マニュアル|担当/.test(n));
+      $('newAnkenTab').innerHTML = names.map((n) => `<option>${esc(n)}</option>`).join('') || '<option value="">（フォームとメールの両方にあるタブがありません）</option>';
+    }
+  };
   $('btn-addAnken').onclick = async () => {
     const name = $('newAnken').value.trim();
     if (!name) return;
-    const r = await send({ type: 'hub', action: 'addAnken', name, order: $('newAnkenOrder').value.trim() }).catch((e) => ({ ok: false, error: e.message }));
-    $('impMsg').textContent = r && r.ok ? `案件「${r.anken}」を統合ブックの案件タブに足しました（送り先のタブなどは案件タブで変えられます）` : '案件を足せません：' + (r && r.error);
+    const exist = $('newAnkenTabMode').value === 'exist';
+    const body = { type: 'hub', action: 'addAnken', name, order: $('newAnkenOrder').value.trim() };
+    if (exist) body.tab = $('newAnkenTab').value; else body.newTab = name;
+    const r = await send(body).catch((e) => ({ ok: false, error: e.message }));
+    $('impMsg').textContent = r && r.ok ? `案件「${r.anken}」を足しました。送り先は「${r.tab || '設定タブの送り先'}」タブです` + (r.made && r.made.length ? `（${r.made.join('・')}）` : '') : '案件を足せません：' + (r && r.error);
     loadHub();
   };
-  $('impFile').onchange = async () => { const f = $('impFile').files[0]; if (f) $('impText').value = await f.text(); };
+  // ---------- 貼ったリストの列の対応付け ----------
+  let mapRows = [], mapHeads = [];
+  const readMapping = () => { const m = {}; document.querySelectorAll('#mapTable select[data-h]').forEach((s) => { m[s.dataset.h] = s.value; }); return m; };
+  const showWarn = () => { const w = MGR.checkMapping(mapRows, readMapping()); $('mapWarn').innerHTML = w.map((x) => `<li>${esc(x)}</li>`).join(''); return w; };
+  async function loadTpls() {
+    const { mgr_mapTpl: t } = await chrome.storage.local.get('mgr_mapTpl');
+    $('mapTpl').innerHTML = '<option value="">（見出しから推測）</option>' + Object.keys(t || {}).map((n) => `<option>${esc(n)}</option>`).join('');
+    return t || {};
+  }
+  async function preview() {
+    mapRows = MGR.parseTable($('impText').value);
+    if (!mapRows.length) { $('mapBox').hidden = true; $('impMsg').textContent = '見出しの行と、1行以上のデータを貼ってください'; return false; }
+    mapHeads = Object.keys(mapRows[0]);
+    const tpls = await loadTpls();
+    const tpl = tpls[$('mapTpl').value] || null;
+    const opt = (sel) => ['<option value="">使わない</option>'].concat(MGR.FIELDS.map((f) => `<option${f === sel ? ' selected' : ''}>${esc(f)}</option>`)).join('');
+    const pick = (h) => (tpl && h in tpl ? tpl[h] : MGR.guessField(h));
+    $('mapTable').innerHTML = '<tr>' + mapHeads.map((h) => `<th>${esc(h)}<br><select data-h="${esc(h)}">${opt(pick(h))}</select></th>`).join('') + '</tr>' +
+      mapRows.slice(0, 5).map((r) => '<tr>' + mapHeads.map((h) => `<td>${esc(String(r[h] || '').slice(0, 40))}</td>`).join('') + '</tr>').join('');
+    $('mapBox').hidden = false;
+    $('mapTable').querySelectorAll('select').forEach((s) => { s.onchange = showWarn; });
+    showWarn();
+    return true;
+  }
+  $('btn-preview').onclick = preview;
+  $('impText').addEventListener('change', () => { $('mapBox').hidden = true; });
+  $('mapTpl').onchange = async () => { const keep = $('mapTpl').value; await preview(); $('mapTpl').value = keep; };
+  $('btn-mapSave').onclick = async () => {
+    const name = $('mapTplName').value.trim();
+    if (!name) { $('impMsg').textContent = '型の名前を入れてください'; return; }
+    const { mgr_mapTpl: t } = await chrome.storage.local.get('mgr_mapTpl');
+    await chrome.storage.local.set({ mgr_mapTpl: Object.assign({}, t || {}, { [name]: readMapping() }) });
+    await loadTpls(); $('mapTpl').value = name;
+    $('impMsg').textContent = `型「${name}」を保存しました。次からは型を選ぶだけで同じ対応になります`;
+  };
+  $('impFile').onchange = async () => { const f = $('impFile').files[0]; if (f) { $('impText').value = await f.text(); preview(); } };
   $('btn-import').onclick = async () => {
     const list = $('newList').value.trim();
     if (!list) { $('impMsg').textContent = '入れるリストの名前を入れてください（無い名前なら新しく作ります）'; return; }
-    const rows = MGR.parseTable($('impText').value);
-    if (!rows.length) { $('impMsg').textContent = '見出しの行と、1行以上のデータを貼ってください'; return; }
+    // 列の対応を確かめてから入れる（まだ見ていなければ、まず対応表を出す）
+    if ($('mapBox').hidden) { if (await preview()) $('impMsg').textContent = '列の対応を確かめて、もう一度「このリストに入れる」を押してください'; return; }
+    const w = showWarn();
+    if (w.some((x) => /選んでください/.test(x))) { $('impMsg').textContent = w[0]; return; }
+    const rows = MGR.applyMapping(mapRows, readMapping());
+    if (!rows.length) { $('impMsg').textContent = '入れられる行がありません（会社名か HP の列を選んでください）'; return; }
     $('btn-import').disabled = true;
     let added = 0, skipped = 0;
     try {
@@ -161,7 +212,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         added += r.added || 0; skipped += r.skipped || 0;
       }
       $('impMsg').textContent = `${rows.length.toLocaleString()}行を「リスト：${list}」に入れました。未対応に入った行 ${added.toLocaleString()}件・重複などで入らなかった行 ${skipped.toLocaleString()}件（どの行かは、そのタブの「統合ブック」列で分かります）`;
-      $('impText').value = ''; $('impFile').value = '';
+      $('impText').value = ''; $('impFile').value = ''; $('mapBox').hidden = true; mapRows = [];
     } catch (e) { $('impMsg').textContent = `途中で止まりました（${added.toLocaleString()}件は入っています）：` + e.message; }
     finally { $('btn-import').disabled = false; loadHub(); }
   };

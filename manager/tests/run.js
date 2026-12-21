@@ -24,6 +24,16 @@ t('記載のみ：OFZA の記載だけ／記載済みを送付：記載せずに
   assert.strictEqual(MGR.KIND['OFZAに記載のみ（送付は待つ）'], 'record');
   assert.strictEqual(MGR.KIND['記載済みを送付'], 'sendonly');
 });
+t('列の対応付け：見出しから推測し、選んだ項目名の行に直す', () => {
+  assert.strictEqual(MGR.guessField('クリニック名・会社名'), '会社名');
+  assert.strictEqual(MGR.guessField('HP（トップURL）'), 'HP');
+  assert.strictEqual(MGR.guessField('問い合わせフォームURL'), '問い合わせURL');
+  assert.strictEqual(MGR.guessField('ﾒｰﾙｱﾄﾞﾚｽ'), 'メールアドレス');
+  assert.strictEqual(MGR.guessField('メモ'), '');
+  const rows = [{ A: 'X社', B: 'https://x.jp/', C: 'z' }, { A: '', B: '', C: 'w' }];
+  assert.deepStrictEqual(MGR.applyMapping(rows, { A: '会社名', B: 'HP', C: '' }), [{ '会社名': 'X社', 'HP': 'https://x.jp/' }]);
+  assert.ok(MGR.checkMapping(rows, { A: '', B: '', C: 'メールアドレス' }).some((w) => /会社名」か「HP/.test(w)));
+});
 t('見張り：同じ進み具合のまま30分たったら止まっている', () => {
   let w = MGR.stalled(null, 'a', 0, 1800000);
   assert.strictEqual(w.stalled, false);

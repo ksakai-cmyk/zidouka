@@ -14,7 +14,7 @@
  *  - 「送付を止める」を「はい」にすると、配る処理だけをすぐ止める（結果の回収は続ける）
  *  - 1日の配布上限、1回の処理件数、1回の実行時間（4分半）で打ち切り、続きは次の回にする
  */
-var HUB_VERSION = '1.7.0';
+var HUB_VERSION = '1.8.0';
 
 var SH = { dash: 'ダッシュボード', master: 'マスター', imp: '取込', dup: '重複・除外', ofza: 'OFZA確認', anken: '案件', cfg: '設定', log: '実行ログ', exist: '既存送付の索引' };
 // リストのタブ：名前が「リスト：」で始まるタブに、リストを見出しごと貼る（例：リスト：美容 / リスト：飲食）
@@ -62,6 +62,7 @@ var CFG_DEFAULTS = [
   ['DM送信タブ', '統合ブック', 'Instagram DM の行を足すタブ（フォームと同じでも可）'],
   ['メール送信ブックID', '13XwFJTzjz_6__LyJYGr1arJgTWiHQ8-hkHlwNKrB8wE', '一括送信ツールの管理シートの ID（URL でも可）'],
   ['メール送信シート', '統合ブック', 'メールの行を足す案件シート（初期設定で「全ジャンル」の見出しから作ります。案件タブで案件ごとに変えられます）'],
+  ['送付タブがなければ作る', 'はい', '案件タブに、送付ブックにないタブ名を書いたら、そのタブを雛形の見出しで作ります'],
   ['重複を照合する既存ブックID', '1KJFTzmvtEW48DNmOrPW__nkd33eybEFEtqRbEMS4NIE, 13XwFJTzjz_6__LyJYGr1arJgTWiHQ8-hkHlwNKrB8wE', '他の担当も使う既存の送付ブック（ID か URL をカンマ区切り）。全部のタブを読み、同じ会社（電話・HP・メール・Instagram）があれば OFZA に回す前に止めます。「統合ブック」タブは読みません'],
   ['既存ブックに同じ会社があったら', '除外する', '「除外する」か「要確認にする」'],
   ['合言葉（ツール連携）', '', '営業オート管理・リスト作成ツールと同じ合言葉（初期設定で自動で作ります。変えたときは営業オート管理の「つなぎ先」も変える）'],
@@ -1074,11 +1075,21 @@ function api_(p) {
     if (p.action === 'addAnken') {
       var nm = String(p.name || '').trim();
       if (!nm) return { ok: false, error: '案件の名前が空です' };
+      // 送り先のタブ：p.tab（既存のタブ名）か、p.newTab（新しく作るタブ名）。どちらもなければ設定タブの送り先
+      var tabName = String(p.newTab || p.tab || '').trim();
+      var made = [];
+      if (p.newTab) made = ensureToolTabs_(Object.assign({}, cfg, { 'フォーム送信タブ': tabName, 'DM送信タブ': tabName, 'メール送信シート': tabName }));
       if (!readAnken_()[nm]) {
         var ak = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SH.anken);
-        ak.appendRow([nm, String(p.order || 'フォーム,メール,DM'), '', '統合ブック', '統合ブック', '統合ブック', '', '', '', '管理画面から追加']);
+        ak.appendRow([nm, String(p.order || 'フォーム,メール,DM'), '', tabName, tabName, tabName, '', '', '', '管理画面から追加']);
       }
-      return { ok: true, anken: nm };
+      return { ok: true, anken: nm, tab: tabName, made: made };
+    }
+    // 送付ブックにあるタブの名前（新規案件で「既存のタブに足す」を選ぶとき）
+    if (p.action === 'tabs') {
+      var names = function (id) { try { return SpreadsheetApp.openById(bookId_(id)).getSheets().map(function (x) { return x.getName(); }); } catch (e) { return []; } };
+      var f = names(cfg['フォーム送信ブックID']), m = names(cfg['メール送信ブックID']);
+      return { ok: true, form: f, mail: m, both: f.filter(function (x) { return m.indexOf(x) >= 0; }) };
     }
     if (p.action === 'import') {
       var rows = Array.isArray(p.rows) ? p.rows : [];
@@ -1593,6 +1604,15 @@ function toolFor_(ctx, k, anken) {
   ctx.toolCache = ctx.toolCache || {};
   if (!(key in ctx.toolCache)) {
     var t = isMail ? mailTool_(id, tab) : formTool_(id, tab);
+    // 案件タブに新しいタブ名を書いたときは、送付ブックにそのタブを作る（見出しは雛形から）
+    if (t.error && /がありません/.test(t.error) && yes_(ctx.cfg['送付タブがなければ作る'])) {
+      try {
+        var o2 = {}; o2[isMail ? 'メール送信シート' : (k === 'DM' ? 'DM送信タブ' : 'フォーム送信タブ')] = tab;
+        if (!isMail) { o2['フォーム送信タブ'] = tab; o2['DM送信タブ'] = tab; o2['メール送信シート'] = ''; } else { o2['フォーム送信タブ'] = ''; o2['DM送信タブ'] = ''; }
+        ensureToolTabs_(Object.assign({}, ctx.cfg, o2));
+        t = isMail ? mailTool_(id, tab) : formTool_(id, tab);
+      } catch (e) { t = { error: 'タブ「' + tab + '」を作れませんでした：' + e }; }
+    }
     if (t.error) { log_('エラー', t.error); t = null; } else t.key = key;
     ctx.toolCache[key] = t;
   }

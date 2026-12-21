@@ -142,7 +142,14 @@ const server = https.createServer({ cert: fs.readFileSync(CERT), key: fs.readFil
     await page.click('#btn-addList');
     await until(async () => /用意しました/.test(await page.textContent('#impMsg')), 10000, 'リストを足す');
     assert.ok(hub.getSheetByName('リスト：美容'));
-    await page.fill('#impText', '店舗名\tURL\t電話番号\n美容A\thttps://bya.example.jp/\t03-7777-0001\n美容A（重複）\thttps://bya.example.jp/\t\n');
+    await page.fill('#impText', '店舗名\tURL\t電話番号\tメモ\n美容A\thttps://bya.example.jp/\t03-7777-0001\tx\n美容A（重複）\thttps://bya.example.jp/\t\ty\n');
+    await page.click('#btn-import'); // 1回目は列の対応表が出る
+    await until(async () => !(await page.$eval('#mapBox', (e) => e.hidden)), 5000, '列の対応表');
+    const sel = await page.$$eval('#mapTable select', (ss) => ss.map((s) => s.value));
+    assert.deepStrictEqual(sel, ['会社名', 'HP', '電話番号', ''], '見出しから推測（メモは使わない）');
+    await page.fill('#mapTplName', 'テストの型');
+    await page.click('#btn-mapSave');
+    await until(async () => /型「テストの型」を保存しました/.test(await page.textContent('#impMsg')), 5000, '型の保存');
     await page.click('#btn-import');
     await until(async () => /入れました/.test(await page.textContent('#impMsg')), 15000, '一括で入れる');
     assert.ok(/未対応に入った行 1件・重複などで入らなかった行 1件/.test(await page.textContent('#impMsg')), await page.textContent('#impMsg'));

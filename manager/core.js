@@ -30,6 +30,53 @@ var MGR = (function () {
     return ne.slice(1).map((r) => { const o = {}; head.forEach((h, i) => { if (h) o[h] = String(r[i] == null ? '' : r[i]).trim(); }); return o; });
   }
 
+  // 貼ったリストの列の対応付け：統合ブックの項目と、見出しから推測するための別名（統合ブックの IMPORT_ALIASES と同じ考え方）
+  const FIELDS = ['会社名', 'HP', '電話番号', 'メールアドレス', '問い合わせURL', '問い合わせの種類', 'Instagram', '所在地', '種類', '法人名', '営業お断り', '案件'];
+  const FIELD_ALIASES = {
+    '会社名': ['クリニック名・会社名', '会社名', '店舗名', '店名', '名前', '顧客名', '施設名', '医院名'],
+    'HP': ['URL', 'HP', 'ホームページ', '公式サイト', 'HP（トップURL）', 'サイト'],
+    '電話番号': ['電話番号', '電話', 'TEL', '電話番号（管理用）'],
+    'メールアドレス': ['メールアドレス', 'メール', 'mail', 'email', 'e-mail'],
+    '問い合わせURL': ['問い合わせURL', '問い合わせフォーム', '問い合わせ先URL', '問い合わせ先指定URL', 'お問い合わせURL', 'フォームURL', '問い合わせフォームURL', '問い合わせ先'],
+    '問い合わせの種類': ['問い合わせの種類'],
+    'Instagram': ['Instagram', 'インスタ', 'インスタグラム'],
+    '所在地': ['所在地', '住所'],
+    '種類': ['種類（判定）', '種類', '業種', 'ジャンル'],
+    '法人名': ['法人名'],
+    '営業お断り': ['営業お断り'],
+    '案件': ['案件'],
+  };
+  const nzh = (s) => String(s || '').normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+  function guessField(header) {
+    const h = nzh(header);
+    if (!h) return '';
+    for (const f of FIELDS) if (FIELD_ALIASES[f].some((a) => nzh(a) === h)) return f;
+    for (const f of FIELDS) if (FIELD_ALIASES[f].some((a) => nzh(a).length >= 2 && h.includes(nzh(a)))) return f;
+    return '';
+  }
+  // 表（1行目が見出し）を、列ごとの対応（{見出し: 項目 か ''}）で、統合ブックの項目名の行に直す
+  function applyMapping(rows, mapping) {
+    return rows.map((r) => { const o = {}; Object.keys(mapping).forEach((h) => { const f = mapping[h]; if (f && r[h] != null && String(r[h]).trim() !== '') o[f] = o[f] ? o[f] : String(r[h]).trim(); }); return o; })
+      .filter((o) => o['会社名'] || o['HP']);
+  }
+  // 対応付けの確認：会社名か HP がない・空きが多い列を知らせる
+  function checkMapping(rows, mapping) {
+    const fs = Object.values(mapping).filter(Boolean);
+    const warn = [];
+    if (!fs.includes('会社名') && !fs.includes('HP')) warn.push('「会社名」か「HP」の列を選んでください');
+    const dupF = fs.filter((f, i) => fs.indexOf(f) !== i);
+    if (dupF.length) warn.push('同じ項目を2つの列に選んでいます：' + [...new Set(dupF)].join('・') + '（左の列を優先します）');
+    Object.keys(mapping).forEach((h) => {
+      const f = mapping[h];
+      if (!f || !rows.length) return;
+      const empty = rows.filter((r) => !String(r[h] || '').trim()).length / rows.length;
+      if ((f === '会社名' || f === 'HP') && empty > 0.3) warn.push(`「${h}」（${f}）の ${Math.round(empty * 100)}% が空です。列の選び間違いではないか確かめてください`);
+      if (f === 'HP' && rows.slice(0, 20).filter((r) => String(r[h] || '').trim() && !/^(https?:\/\/|www\.)|\.[a-z]{2,}/i.test(r[h])).length > 5) warn.push(`「${h}」は URL に見えない値が多いです`);
+      if (f === 'メールアドレス' && rows.slice(0, 20).filter((r) => String(r[h] || '').trim() && !/@/.test(r[h])).length > 5) warn.push(`「${h}」はメールアドレスに見えない値が多いです`);
+    });
+    return warn;
+  }
+
   // 版の比較（'1.5.35' と '1.5.4' など）。a が新しければ正
   function cmpVer(a, b) {
     const x = String(a || '0').split('.').map(Number), y = String(b || '0').split('.').map(Number);
@@ -115,6 +162,6 @@ var MGR = (function () {
     return list[0] || null;
   }
 
-  return { TOOLS, MODES, KIND, ORDERS, stalled, CMD_LABEL, buildSteps, followupSteps, followupTime, stepDone, sumOf, refillTarget, cmpVer, pickTools, parseTable };
+  return { FIELDS, guessField, applyMapping, checkMapping, TOOLS, MODES, KIND, ORDERS, stalled, CMD_LABEL, buildSteps, followupSteps, followupTime, stepDone, sumOf, refillTarget, cmpVer, pickTools, parseTable };
 })();
 if (typeof module !== 'undefined') module.exports = MGR;

@@ -590,6 +590,15 @@ test('ツールからリストを足す・リストに一括で入れる（重�
   assert.deepStrictEqual([rl2.ok, rl2.released], [true, 2], JSON.stringify(rl2));
   assert.strictEqual(post({ action: 'addAnken', name: '新案件' }).ok, true);
   assert.ok(E.readAnken_()['新案件']);
+  // 新規案件：送り先のタブを新しく作る／既存のタブに足す
+  const a1 = post({ action: 'addAnken', name: '歯科', newTab: '歯科' });
+  assert.ok(a1.ok, JSON.stringify(a1));
+  assert.ok(fb.getSheetByName('歯科'), 'フォーム送信ブックにタブ');
+  assert.ok(mb.getSheetByName('歯科'), '一括送信ブックにシート');
+  assert.strictEqual(E.readAnken_()['歯科'].formTab, '歯科');
+  const tabs = post({ action: 'tabs' });
+  assert.ok(tabs.both.includes('歯科'), JSON.stringify(tabs));
+  assert.strictEqual(post({ action: 'addAnken', name: '美容2', tab: '送信リスト' }).tab, '送信リスト');
 });
 
 test('見出しが違うツールのタブには何も書かない', () => {

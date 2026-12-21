@@ -75,12 +75,20 @@
     </div>
     <label style="margin-top:8px;display:block">一括で入れる：スプレッドシートやリスト作成ツールの表を<b>見出しごと</b>コピーして貼る（または CSV を選ぶ）
       <textarea id="impText" rows="5" style="width:100%;box-sizing:border-box;margin-top:4px" placeholder="会社名	URL	電話番号	…"></textarea></label>
-    <div class="row"><input type="file" id="impFile" accept=".csv,.tsv,.txt"><div><button class="pri" type="button" id="btn-import">このリストに入れる</button></div></div>
+    <div class="row"><input type="file" id="impFile" accept=".csv,.tsv,.txt"><div><button type="button" id="btn-preview">列を確かめる</button> <button class="pri" type="button" id="btn-import">このリストに入れる</button></div></div>
+    <div id="mapBox" hidden style="margin-top:8px">
+      <p class="note">列ごとに、統合ブックのどの項目に入れるかを選んでください（「使わない」の列は入れません）。見出しから推測して選んであります。</p>
+      <div class="row"><label>型<select id="mapTpl"><option value="">（見出しから推測）</option></select></label><label>型の名前<input type="text" id="mapTplName" placeholder="例：リスト作成ツール（メール）"></label><div><button type="button" id="btn-mapSave">この対応を型として保存</button></div></div>
+      <div style="overflow:auto;max-height:260px"><table id="mapTable"></table></div>
+      <ul id="mapWarn" class="warn"></ul>
+    </div>
     <div id="impMsg" class="mut" style="margin-top:6px"></div>
     <h2 style="margin-top:14px">案件を足す</h2>
     <div class="row">
       <label>案件の名前<input type="text" id="newAnken" placeholder="例：美容サロン向け"></label>
       <label>手段の順番<input type="text" id="newAnkenOrder" value="フォーム,メール,DM"></label>
+      <label>送り先のタブ<select id="newAnkenTabMode"><option value="new">新しく作る（案件の名前で）</option><option value="exist">既存のタブに足す</option></select></label>
+      <label id="newAnkenTabExistWrap" hidden>既存のタブ<select id="newAnkenTab"></select></label>
       <div><button type="button" id="btn-addAnken">案件を足す</button></div>
     </div>
   </div>
