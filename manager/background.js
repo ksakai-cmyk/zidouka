@@ -39,22 +39,32 @@ async function findTools() {
   const all = await chrome.management.getAll();
   const out = {};
   for (const [key, t] of Object.entries(MGR.TOOLS)) {
-    const e = all.find((x) => x.name === t.name && x.type === 'extension');
-    out[key] = e ? { id: e.id, enabled: e.enabled, version: e.version } : null;
+    const c = MGR.pickTools(all, t.name);
+    const e = c[0];
+    out[key] = e ? { id: e.id, enabled: e.enabled, version: e.version, old: MGR.cmpVer(e.version, t.min) < 0, copies: c.length, others: c.slice(1).map((x) => ({ id: x.id, enabled: x.enabled, version: x.version })) } : null;
   }
   return out;
 }
 async function tool(key, cmd, extra) {
-  const tools = await findTools();
-  const t = tools[key];
-  if (!t) return { ok: false, error: `${MGR.TOOLS[key].label}（${MGR.TOOLS[key].name}）が入っていません` };
-  if (!t.enabled) return { ok: false, error: `${MGR.TOOLS[key].label} が無効になっています（chrome://extensions でオンに）` };
-  try {
-    const r = await chrome.runtime.sendMessage(t.id, Object.assign({ cmd }, extra || {}));
-    return r || { ok: false, error: '返事がありません（ツールを新しい版に入れ替えてください）' };
-  } catch (e) {
-    return { ok: false, error: `${MGR.TOOLS[key].label} に届きません（新しい版に入れ替えて、拡張機能を再読み込みしてください）：${e.message}` };
+  const T = MGR.TOOLS[key];
+  const all = await chrome.management.getAll();
+  const c = MGR.pickTools(all, T.name).filter((x) => x.enabled);
+  if (!MGR.pickTools(all, T.name).length) return { ok: false, error: `${T.label}（${T.name}）が入っていません` };
+  if (!c.length) return { ok: false, error: `${T.label} が無効になっています（chrome://extensions でオンに）` };
+  let last = '';
+  // 同じ名前が複数入っていても、窓口のある（新しい版の）ものに届くまで順に試す
+  for (const e of c) {
+    try {
+      const r = await chrome.runtime.sendMessage(e.id, Object.assign({ cmd }, extra || {}));
+      if (r) return r;
+      last = '返事がありません';
+    } catch (err) { last = err.message; }
   }
+  const v = c.map((x) => 'v' + x.version).join('・');
+  const old = c.every((x) => MGR.cmpVer(x.version, T.min) < 0);
+  return { ok: false, error: old
+    ? `${T.label} は古い版（${v}）が入っています。配った zip の新しい版（v${T.min}）のフォルダを「パッケージ化されていない拡張機能を読み込む」で入れ直してください（古い方は削除）`
+    : `${T.label}（${v}）に届きません。chrome://extensions でこのツールの再読み込みボタンを押してください：${last}` };
 }
 
 // 統合ブックにつながったら、リスト作成ツールと OFZA 照合ツールにつなぎ先を配る（変わったときだけ）
@@ -79,14 +89,14 @@ async function syncTools(st) {
 }
 
 // ---------- 実行（案件・件数・流し方） ----------
-async function startJob({ anken, count, mode }) {
+async function startJob({ anken, list, count, mode }) {
   const cur = await get('mgr_job');
   if (cur && cur.phase !== 'done') return { ok: false, error: '実行中の指示があります。終わるか「止める」を押してから始めてください' };
   const kind = MGR.KIND[mode];
   if (!kind) return { ok: false, error: '流し方を選んでください' };
-  const r = await hub({ action: 'release', anken, count, mode });
+  const r = await hub({ action: 'release', anken, list: list || 'すべて', count, mode });
   await log(`統合ブック：${r.result}`);
-  const job = { anken, count, mode, kind, sheets: r.sheets || {}, startedAt: Date.now(), round: 0, dispatched: false,
+  const job = { anken: anken + (list && list !== 'すべて' ? `（リスト：${list}）` : ''), count, mode, kind, sheets: r.sheets || {}, startedAt: Date.now(), round: 0, dispatched: false,
     phase: kind === 'send' ? 'tools' : 'ofza', steps: [], i: 0, ofzaSince: Date.now() };
   if (job.phase === 'tools') job.steps = MGR.buildSteps('send', job.sheets);
   await set({ mgr_job: job });
@@ -267,6 +277,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     }
     if (m.type === 'hubStatus') { const st = await hub({ action: 'status' }); if (m.sync) st.synced = await syncTools(st); return st; }
     if (m.type === 'start') return startJob(m);
+    if (m.type === 'hub' && ['addList', 'addAnken', 'import'].includes(m.action)) { const b = Object.assign({}, m); delete b.type; return hub(b); }
     if (m.type === 'stop') return stopJob();
     if (m.type === 'followup') return startFollowup(false);
     if (m.type === 'refill') {

@@ -84,6 +84,15 @@ test('振り分け：営業お断り（メール等も）は除外・電話の�
   assert.strictEqual(G.decideRoute_(Object.assign({}, base, { '営業お断り': 'あり（文面を読めず）' }), Object.assign({}, cfg, { 'お断りの文面が判断できないとき': '要確認に残す' }), {}).state, '要確認（文面）');
   assert.strictEqual(G.decideRoute_(Object.assign({}, base, { '営業お断り': 'あり（文面見つからず）' }), Object.assign({}, cfg, { 'お断りの文面が判断できないとき': '電話のみとみなして送る' }), {}).state, '送付中');
 });
+test('問い合わせフォームの URL：リストに入っていれば使う（種類が空でも）・なければ HP から探す', () => {
+  assert.strictEqual(G.formUrl_('https://a.jp/contact/', ''), 'https://a.jp/contact/');
+  assert.strictEqual(G.formUrl_('https://a.jp/contact/', 'フォーム'), 'https://a.jp/contact/');
+  assert.strictEqual(G.formUrl_('https://a.jp/contact/', 'メールのみ'), '');
+  assert.strictEqual(G.formUrl_('https://www.instagram.com/abc/', ''), '');
+  assert.strictEqual(G.formUrl_('mailto:a@b.jp', ''), '');
+  assert.strictEqual(G.availableChannels_({ 'HP': '', '問い合わせURL': 'https://a.jp/form' })['フォーム'], 'フォームの URL あり');
+  assert.strictEqual(G.availableChannels_({ 'HP': 'https://a.jp/' })['フォーム'], 'HP から探す');
+});
 test('振り分け：メールのみ・Instagram の HP はフォームにしない', () => {
   const d = G.decideRoute_(Object.assign({}, base, { '問い合わせの種類': 'メールのみ', '問い合わせURL': 'mailto:info@a.example.jp' }), cfg, {});
   assert.deepStrictEqual(Array.from(d.channels), ['メール', 'DM']);
@@ -211,7 +220,7 @@ test('ダッシュボードで件数を選んで流す（ストックの古い�
   assert.strictEqual(byName('A社')['状況'], 'OFZA待ち');
   assert.strictEqual(byName('A社')['流し方'], '送付まで');
   assert.strictEqual(dash.cell(6, 2), false, '印は外れる');
-  const t = dash.getRange(9, 1, 3, 13).getValues();
+  const t = dash.getRange(10, 1, 3, 13).getValues();
   assert.strictEqual(t[0][0], '案件');
   assert.strictEqual(t[0][12], '追撃待ち');
   assert.ok(t.some((r) => r[0] === '全ジャンル' && r[10] === '上限なし' && r[11] === ''), 'ストック目標が空欄なら上限なし');
@@ -419,6 +428,51 @@ test('リスト作成ツールからの直接送信（合言葉・重複・不�
   assert.strictEqual(z2.shortage, 5000 - z2.stock);
   ak.put(2, ah.indexOf('ストック目標') + 1, '');
   assert.strictEqual(post({ token, action: 'import', anken: 'ない案件', rows: [{ '会社名': 'X' }] }).ok, false);
+});
+
+test('リストのタブ：貼ったら取り込み、重複は同じ行に出す・リストを選んで流す', () => {
+  const sh = E.ensureListTab_('美容').sheet;
+  assert.strictEqual(sh.getName(), 'リスト：美容');
+  const h = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  const put = (r, o) => Object.keys(o).forEach((k) => sh.put(r, h.indexOf(k) + 1, o[k]));
+  put(2, { '会社名': '美容1', 'URL': 'https://biyou1.example.jp/', '電話番号': '03-5555-0001', '案件': '全ジャンル' });
+  put(3, { '会社名': '美容2', 'URL': 'https://biyou2.example.jp/', '案件': '全ジャンル' });
+  put(4, { '会社名': 'A社の別名', '電話番号': '03-1111-1111', '案件': '全ジャンル' });
+  E.run_();
+  const sc = h.indexOf('統合ブック') + 1;
+  assert.ok(/^H\d{6}$/.test(sh.cell(2, sc)), String(sh.cell(2, sc)));
+  assert.ok(/^重複（電話/.test(sh.cell(4, sc)), String(sh.cell(4, sc)));
+  assert.strictEqual(sh.cell(2, 1), '美容1', '貼った行はタブに残る');
+  assert.strictEqual(byName('美容1')['リスト'], '美容');
+  // もう一度回しても取り込み直さない
+  const before = hub.getSheetByName('マスター').getLastRow();
+  E.run_();
+  assert.strictEqual(hub.getSheetByName('マスター').getLastRow(), before);
+  // リストを選んで流す（美容のストックだけ）
+  dash.put(8, 2, '美容');
+  const res = release('すべて', 10);
+  dash.put(8, 2, 'すべて');
+  assert.ok(/リスト「美容」のストックから 2件/.test(res), res);
+  assert.strictEqual(byName('美容1')['状況'], 'OFZA待ち');
+});
+
+test('ツールからリストを足す・リストに一括で入れる（重複はそのタブに出る）', () => {
+  const cfgSh = hub.getSheetByName('設定');
+  const token = cfgSh.getRange(1, 1, cfgSh.getLastRow(), 2).getValues().find((r) => r[0] === '合言葉（ツール連携）')[1];
+  const post = (o) => JSON.parse(E.doPost({ postData: { contents: JSON.stringify(Object.assign({ token }, o)) } }).getContent());
+  assert.strictEqual(post({ action: 'addList', name: '飲食' }).ok, true);
+  assert.ok(hub.getSheetByName('リスト：飲食'));
+  const r = post({ action: 'import', list: '飲食', anken: '全ジャンル', rows: [{ '店舗名': '飲食1', 'HP': 'https://inshoku1.example.jp/' }, { '店舗名': '美容1のコピー', '電話': '03-5555-0001' }] });
+  assert.deepStrictEqual([r.ok, r.added, r.skipped], [true, 1, 1], JSON.stringify(r));
+  const sh = hub.getSheetByName('リスト：飲食');
+  const h = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  assert.strictEqual(sh.cell(2, h.indexOf('会社名') + 1), '飲食1', '別名の見出し（店舗名）は会社名の列へ');
+  assert.ok(/^重複/.test(sh.cell(3, h.indexOf('統合ブック') + 1)));
+  const st = post({ action: 'status' });
+  const l = st.lists.find((x) => x.name === '飲食');
+  assert.deepStrictEqual([l.rows, l.stock], [2, 1]);
+  assert.strictEqual(post({ action: 'addAnken', name: '新案件' }).ok, true);
+  assert.ok(E.readAnken_()['新案件']);
 });
 
 test('見出しが違うツールのタブには何も書かない', () => {

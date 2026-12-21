@@ -4,11 +4,44 @@
 var MGR = (function () {
   // 4つのツール（chrome://extensions の名前で探す）
   const TOOLS = {
-    list: { name: 'リスト全件取得', label: 'リスト作成' },
-    ofza: { name: 'OFZA 照合・送付記録', label: 'OFZA 照合' },
-    form: { name: '問い合わせフォーム送信ツール', label: 'フォーム・DM 送信' },
-    mail: { name: '一括送信ツール（Gmail画面操作）', label: 'メール送信' },
+    list: { name: 'リスト全件取得', label: 'リスト作成', min: '4.9.0' },
+    ofza: { name: 'OFZA 照合・送付記録', label: 'OFZA 照合', min: '1.5.35' },
+    form: { name: '問い合わせフォーム送信ツール', label: 'フォーム・DM 送信', min: '1.9.0' },
+    mail: { name: '一括送信ツール（Gmail画面操作）', label: 'メール送信', min: '2.5.0' },
   };
+  // 貼った表（タブ区切り＝スプレッドシートからのコピー、またはカンマ区切りの CSV）→ [{見出し: 値}]
+  function parseTable(text) {
+    text = String(text || '').replace(/^\uFEFF/, '');
+    const first = text.split(/\r?\n/)[0] || '';
+    const sep = first.includes('\t') ? '\t' : ',';
+    const rows = []; let row = [], cell = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; continue; }
+      if (c === '"' && cell === '') q = true;
+      else if (c === sep) { row.push(cell); cell = ''; }
+      else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+      else cell += c;
+    }
+    if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+    const ne = rows.filter((r) => r.some((x) => String(x).trim() !== ''));
+    if (ne.length < 2) return [];
+    const head = ne[0].map((h) => String(h).trim());
+    return ne.slice(1).map((r) => { const o = {}; head.forEach((h, i) => { if (h) o[h] = String(r[i] == null ? '' : r[i]).trim(); }); return o; });
+  }
+
+  // 版の比較（'1.5.35' と '1.5.4' など）。a が新しければ正
+  function cmpVer(a, b) {
+    const x = String(a || '0').split('.').map(Number), y = String(b || '0').split('.').map(Number);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; }
+    return 0;
+  }
+  // 同じ名前の拡張機能が複数入っているとき：オンのもの → 新しい版の順に並べる
+  function pickTools(all, name) {
+    return (all || []).filter((x) => x.name === name && x.type === 'extension')
+      .sort((a, b) => (b.enabled - a.enabled) || cmpVer(b.version, a.version));
+  }
+
   // 統合ブックの流し方（統合ブックの MODES と同じ文字）
   const MODES = ['OFZA〜送付まで（一括）', 'OFZA〜本文作成まで（送付は待つ）', '準備済みを送付'];
   const KIND = { [MODES[0]]: 'all', [MODES[1]]: 'prep', [MODES[2]]: 'send' };
@@ -65,6 +98,6 @@ var MGR = (function () {
     return list[0] || null;
   }
 
-  return { TOOLS, MODES, KIND, CMD_LABEL, buildSteps, followupSteps, followupTime, stepDone, sumOf, refillTarget };
+  return { TOOLS, MODES, KIND, CMD_LABEL, buildSteps, followupSteps, followupTime, stepDone, sumOf, refillTarget, cmpVer, pickTools, parseTable };
 })();
 if (typeof module !== 'undefined') module.exports = MGR;

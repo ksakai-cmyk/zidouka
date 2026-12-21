@@ -43,6 +43,7 @@
     <h2>実行する</h2>
     <div class="row">
       <label>案件<select id="anken"></select></label>
+      <label>リスト<select id="list"><option>すべて</option></select></label>
       <label style="max-width:140px">件数<input type="number" id="count" min="1" value="500" list="counts"><datalist id="counts"><option value="50"><option value="100"><option value="300"><option value="500"><option value="1000"><option value="2000"></datalist></label>
       <label style="flex:2">流し方<select id="mode"></select></label>
       <div><button class="pri" id="btn-start" type="button">実行</button> <button class="danger" id="btn-stop" type="button">止める</button></div>
@@ -60,6 +61,27 @@
     <div class="mut">メールを送った会社に、土日祝を除いて決まった営業日後（統合ブックの設定タブ・案件タブで、する／しない・何営業日後かを選べます）に、一括送信ツールの「追撃」モードで送ります。</div>
     <label class="chk"><input type="checkbox" id="autoFollowup">毎日 <input type="number" id="followupHour" min="0" max="20" value="10" style="width:60px"> 時を過ぎたら、追撃の日を過ぎた分を自動で送る</label>
     <button id="btn-followup" type="button">追撃を今すぐ送る</button>
+  </div>
+
+  <div class="card">
+    <h2>リスト</h2>
+    <div class="mut">統合ブックの「リスト：名前」のタブです。ここからも、統合ブックで直接タブを足して貼っても、どちらでも増やせます。入れた行は統合ブックで重複チェックされ、結果はそのタブの右端「統合ブック」列に出ます。</div>
+    <div id="lists" class="mut" style="margin-top:6px">読み込み中…</div>
+    <div class="row" style="margin-top:10px">
+      <label>リストの名前<input type="text" id="newList" list="listNames" placeholder="例：美容 2025冬"><datalist id="listNames"></datalist></label>
+      <label>案件<select id="impAnken"></select></label>
+      <div><button type="button" id="btn-addList">リストを足す</button></div>
+    </div>
+    <label style="margin-top:8px;display:block">一括で入れる：スプレッドシートやリスト作成ツールの表を<b>見出しごと</b>コピーして貼る（または CSV を選ぶ）
+      <textarea id="impText" rows="5" style="width:100%;box-sizing:border-box;margin-top:4px" placeholder="会社名	URL	電話番号	…"></textarea></label>
+    <div class="row"><input type="file" id="impFile" accept=".csv,.tsv,.txt"><div><button class="pri" type="button" id="btn-import">このリストに入れる</button></div></div>
+    <div id="impMsg" class="mut" style="margin-top:6px"></div>
+    <h2 style="margin-top:14px">案件を足す</h2>
+    <div class="row">
+      <label>案件の名前<input type="text" id="newAnken" placeholder="例：美容サロン向け"></label>
+      <label>手段の順番<input type="text" id="newAnkenOrder" value="フォーム,メール,DM"></label>
+      <div><button type="button" id="btn-addAnken">案件を足す</button></div>
+    </div>
   </div>
 
   <div class="card">

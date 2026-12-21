@@ -28,6 +28,8 @@ class FakeSheet {
   getMaxColumns() { return this.maxCols; }
   insertRowsAfter(_, n) { this.maxRows += n; }
   insertColumnsAfter(_, n) { this.maxCols += n; }
+  insertColumnBefore(c) { this.data.forEach((row) => { if (row.length >= c) row.splice(c - 1, 0, ''); }); this.maxCols += 1; }
+  setFrozenRows() {} setFrozenColumns() {} setColumnWidth() {}
   insertRowAfter(after) { this.data.splice(after, 0, []); this.maxRows++; }
   deleteRows(r, n) { this.data.splice(r - 1, n); }
   appendRow(vals) { const r = this.getLastRow() + 1; vals.forEach((v, i) => this.put(r, i + 1, v)); }

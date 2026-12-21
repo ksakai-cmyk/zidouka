@@ -1433,6 +1433,7 @@
     cfg.hubUrl = $('hub-url').value.trim();
     cfg.hubToken = $('hub-token').value.trim();
     cfg.hubAnken = $('hub-anken').value || cfg.hubAnken || '';
+    cfg.hubList = $('hub-list').value.trim();
     chrome.storage.local.set({ lead_config: cfg });
   }
   async function hubLoad() {
@@ -1441,20 +1442,21 @@
     try {
       const j = await hubCall({ action: 'status' });
       const list = (j.ankens || []).filter((a) => a.name !== '（案件なし）');
-      $('hub-anken').innerHTML = list.map((a) => `<option value="${esc(a.name)}" ${a.name === cfg.hubAnken ? 'selected' : ''}>${esc(a.name)}（ストック ${a.stock.toLocaleString()}／目標 ${a.target.toLocaleString()}・不足 ${a.shortage.toLocaleString()}）</option>`).join('');
+      $('hub-anken').innerHTML = list.map((a) => `<option value="${esc(a.name)}" ${a.name === cfg.hubAnken ? 'selected' : ''}>${esc(a.name)}（ストック ${a.stock.toLocaleString()}${a.target == null ? '・目標なし' : `／目標 ${a.target.toLocaleString()}・不足 ${a.shortage.toLocaleString()}`}）</option>`).join('');
+      $('hub-lists').innerHTML = (j.lists || []).map((l) => `<option value="${esc(l.name)}">`).join('');
       $('hub-status').textContent = list.length ? '案件を選んで「表示中の行を送る」を押してください。' : '統合ブックの案件タブに案件がありません。';
       return list;
     } catch (e) { $('hub-status').textContent = '読み込めませんでした：' + e.message; return []; }
   }
   // 表示中の行を送る。返り値 {added, skipped}（管理ツールからの指示でも使う）
-  async function hubSend(anken, rowsIn) {
+  async function hubSend(anken, rowsIn, listName) {
     const rows = rowsIn || visibleSites();
     if (!rows.length) throw new Error('送る行がありません（表示の切り替え・絞り込みを確かめてください）');
     const cols = HUB_COLS.map((k) => COLS.find((c) => c.k === k)).filter(Boolean);
     const objs = rows.map(({ s }) => { const v = rowValues(s, cols); const o = {}; cols.forEach((c, i) => { o[c.k] = v[i]; }); return o; });
     let added = 0, skipped = 0;
     for (let i = 0; i < objs.length; i += 1000) {
-      const j = await hubCall({ action: 'import', anken, rows: objs.slice(i, i + 1000) });
+      const j = await hubCall({ action: 'import', anken, list: listName != null ? listName : (cfg.hubList || ''), rows: objs.slice(i, i + 1000) });
       added += j.added || 0; skipped += j.skipped || 0;
     }
     return { added, skipped, sent: objs.length };
@@ -1496,6 +1498,7 @@
   async function openHubModal() {
     $('hub-url').value = cfg.hubUrl || '';
     $('hub-token').value = cfg.hubToken || '';
+    $('hub-list').value = cfg.hubList || '';
     $('hub-status').textContent = `表示中の行：${visibleSites().length.toLocaleString()}件`;
     $('hub-modal').hidden = false;
     if (cfg.hubUrl && cfg.hubToken) await hubLoad();

@@ -32,6 +32,14 @@ async function loadHub() {
   const cur = $('anken').value;
   const names = r.ankens.filter((a) => a.name !== '（案件なし）').map((a) => a.name);
   $('anken').innerHTML = ['すべて'].concat(names).map((n) => `<option ${n === cur ? 'selected' : ''}>${esc(n)}</option>`).join('');
+  const curI = $('impAnken').value;
+  $('impAnken').innerHTML = ['（リストの案件の列・なし）'].concat(names).map((n, i) => `<option value="${i ? esc(n) : ''}" ${n === curI ? 'selected' : ''}>${esc(n)}</option>`).join('');
+  const lists = r.lists || [];
+  const curL = $('list').value;
+  $('list').innerHTML = ['すべて'].concat(lists.map((l) => l.name)).map((n) => `<option ${n === curL ? 'selected' : ''}>${esc(n)}</option>`).join('');
+  $('listNames').innerHTML = lists.map((l) => `<option value="${esc(l.name)}">`).join('');
+  $('lists').innerHTML = lists.length ? `<table><tr><th>リスト</th><th>貼った行</th><th>ストック</th><th>流し中</th><th>完了</th><th>重複・除外</th></tr>` +
+    lists.map((l) => `<tr><td>${esc(l.name)}</td><td>${(l.rows || 0).toLocaleString()}</td><td>${l.stock.toLocaleString()}</td><td>${l.flowing.toLocaleString()}</td><td>${l.done.toLocaleString()}</td><td>${l.dup.toLocaleString()}</td></tr>`).join('') + '</table>' : 'まだリストがありません。';
   $('ankens').innerHTML = (r.stopped ? '<div class="warn">統合ブックの設定タブで「送付を止める（一括停止）」が「はい」になっています</div>' : '') +
     `<table><tr><th>案件</th><th>ストック</th><th>OFZA待ち</th><th>送付中</th><th>準備済み</th><th>完了</th><th>追撃待ち</th><th>目標</th><th>不足</th><th></th></tr>` +
     r.ankens.map((a) => `<tr><td>${esc(a.name)}</td><td>${a.stock.toLocaleString()}</td><td>${(a.waiting || 0).toLocaleString()}</td><td>${(a.sending || 0).toLocaleString()}</td><td>${(a.prepared || 0).toLocaleString()}</td><td>${(a.done || 0).toLocaleString()}</td><td>${(a.followupDue || 0).toLocaleString()}</td><td>${a.target == null ? '上限なし' : a.target.toLocaleString()}</td><td class="${a.shortage ? 'warn' : 'ok'}">${a.target == null ? '−' : a.shortage.toLocaleString()}</td>` +
@@ -55,6 +63,7 @@ async function loadTools() {
       if (k === 'mail') st += `<br>${s.open ? '操作画面が開いています' : '操作画面は閉じています'}${s.last ? `・前回 ${esc(s.last.state === 'done' ? '終了' : '実行中')}` : ''}`;
       if (k === 'list') st += `<br>${s.searching ? '集めています' : s.waiting ? '補充の依頼あり' : '待機中'}${s.hubReady ? '' : '<br><span class="warn">統合ブックの URL・合言葉が未設定</span>'}`;
     }
+    if (t.found && t.found.copies > 1) st += `<br><span class="warn">同じツールが ${t.found.copies} 個入っています（${[t.found].concat(t.found.others).map((x) => 'v' + esc(x.version) + (x.enabled ? '' : '・オフ')).join('、')}）。古い方は chrome://extensions で削除してください</span>`;
     return `<div class="tool"><b>${esc(name.label)}</b><span class="mut">${esc(name.name)}</span><br>${st}</div>`;
   }).join('');
 }
@@ -106,9 +115,43 @@ document.addEventListener('DOMContentLoaded', async () => {
     const count = Math.floor(Number($('count').value) || 0);
     if (count < 1) { alertMsg('件数を入れてください'); return; }
     $('btn-start').disabled = true;
-    const r = await send({ type: 'start', anken: $('anken').value, count, mode: $('mode').value }).catch((e) => ({ ok: false, error: e.message }));
+    const r = await send({ type: 'start', anken: $('anken').value, list: $('list').value, count, mode: $('mode').value }).catch((e) => ({ ok: false, error: e.message }));
     if (!r || !r.ok) alertMsg('始められません：' + (r && r.error));
     renderJob(); loadHub();
+  };
+  $('btn-addList').onclick = async () => {
+    const name = $('newList').value.trim();
+    if (!name) { $('impMsg').textContent = 'リストの名前を入れてください'; return; }
+    const r = await send({ type: 'hub', action: 'addList', name }).catch((e) => ({ ok: false, error: e.message }));
+    $('impMsg').textContent = r && r.ok ? `「リスト：${r.list}」を用意しました。統合ブックのそのタブに直接貼るか、下に貼って「このリストに入れる」を押してください。` : 'リストを足せません：' + (r && r.error);
+    loadHub();
+  };
+  $('btn-addAnken').onclick = async () => {
+    const name = $('newAnken').value.trim();
+    if (!name) return;
+    const r = await send({ type: 'hub', action: 'addAnken', name, order: $('newAnkenOrder').value.trim() }).catch((e) => ({ ok: false, error: e.message }));
+    $('impMsg').textContent = r && r.ok ? `案件「${r.anken}」を統合ブックの案件タブに足しました（送り先のタブなどは案件タブで変えられます）` : '案件を足せません：' + (r && r.error);
+    loadHub();
+  };
+  $('impFile').onchange = async () => { const f = $('impFile').files[0]; if (f) $('impText').value = await f.text(); };
+  $('btn-import').onclick = async () => {
+    const list = $('newList').value.trim();
+    if (!list) { $('impMsg').textContent = '入れるリストの名前を入れてください（無い名前なら新しく作ります）'; return; }
+    const rows = MGR.parseTable($('impText').value);
+    if (!rows.length) { $('impMsg').textContent = '見出しの行と、1行以上のデータを貼ってください'; return; }
+    $('btn-import').disabled = true;
+    let added = 0, skipped = 0;
+    try {
+      for (let i = 0; i < rows.length; i += 1000) {
+        $('impMsg').textContent = `入れています… ${i.toLocaleString()} / ${rows.length.toLocaleString()}`;
+        const r = await send({ type: 'hub', action: 'import', list, anken: $('impAnken').value, rows: rows.slice(i, i + 1000) });
+        if (!r || !r.ok) throw new Error(r && r.error);
+        added += r.added || 0; skipped += r.skipped || 0;
+      }
+      $('impMsg').textContent = `${rows.length.toLocaleString()}行を「リスト：${list}」に入れました。ストックに入った行 ${added.toLocaleString()}件・重複などで入らなかった行 ${skipped.toLocaleString()}件（どの行かは、そのタブの「統合ブック」列で分かります）`;
+      $('impText').value = ''; $('impFile').value = '';
+    } catch (e) { $('impMsg').textContent = `途中で止まりました（${added.toLocaleString()}件は入っています）：` + e.message; }
+    finally { $('btn-import').disabled = false; loadHub(); }
   };
   $('btn-stop').onclick = async () => { await send({ type: 'stop' }); renderJob(); };
   chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && (ch.mgr_job || ch.mgr_log)) renderJob(); });
