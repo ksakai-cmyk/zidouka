@@ -94,8 +94,12 @@ async function startJob({ anken, list, count, mode }) {
   if (cur && cur.phase !== 'done') return { ok: false, error: '実行中の指示があります。終わるか「止める」を押してから始めてください' };
   const kind = MGR.KIND[mode];
   if (!kind) return { ok: false, error: '流し方を選んでください' };
-  const r = await hub({ action: 'release', anken, list: list || 'すべて', count, mode });
+  let r;
+  try { r = await hub({ action: 'release', anken, list: list || 'すべて', count, mode }); }
+  catch (e) { await log('実行できません：' + e.message, true); return { ok: false, error: e.message }; }
   await log(`統合ブック：${r.result}`);
+  // 1件も流れなかったら、ツールは動かさない（「終わりました」と出て何もしていない、を防ぐ）
+  if (r.released === 0) return { ok: false, error: '流せる会社が 0件でした：' + r.result };
   const job = { anken, list: list && list !== 'すべて' ? list : '', count, mode, kind, sheets: r.sheets || {}, startedAt: Date.now(), round: 0, dispatched: false,
     phase: kind === 'send' ? 'tools' : 'ofza', steps: [], i: 0, ofzaSince: Date.now() };
   if (job.phase === 'tools') job.steps = MGR.buildSteps('send', job.sheets);

@@ -14,7 +14,7 @@
  *  - 「送付を止める」を「はい」にすると、配る処理だけをすぐ止める（結果の回収は続ける）
  *  - 1日の配布上限、1回の処理件数、1回の実行時間（4分半）で打ち切り、続きは次の回にする
  */
-var HUB_VERSION = '1.6.0';
+var HUB_VERSION = '1.6.1';
 
 var SH = { dash: 'ダッシュボード', master: 'マスター', imp: '取込', dup: '重複・除外', ofza: 'OFZA確認', anken: '案件', cfg: '設定', log: '実行ログ' };
 // リストのタブ：名前が「リスト：」で始まるタブに、リストを見出しごと貼る（例：リスト：美容 / リスト：飲食）
@@ -606,6 +606,29 @@ function releaseFromDash_(mt, ctx) {
 }
 
 // ストックの古い順（マスターの上から）に n 件を「OFZA待ち」にする
+var LAST_RELEASED = 0;
+// リストのタブに、まだ取り込んでいない行（「統合ブック」列が空の行）が何行あるか
+function pendingListRows_(list) {
+  var n = 0;
+  listTabs_().forEach(function (sh) {
+    var name = listName_(sh);
+    if (list && list !== 'すべて' && name !== list) return;
+    var lastRow = sh.getLastRow(), lastCol = Math.max(sh.getLastColumn(), 1);
+    if (lastRow < 2) return;
+    var vals = sh.getRange(1, 1, Math.min(lastRow, 5), lastCol).getDisplayValues();
+    var hr = -1, sc = -1;
+    for (var i = 0; i < vals.length; i++) if (mapImportHeader_(vals[i])['会社名'] != null || mapImportHeader_(vals[i])['HP'] != null) { hr = i; sc = vals[i].map(function (h) { return String(h).trim(); }).indexOf(LIST_STATUS); break; }
+    if (hr < 0) return;
+    if (sc < 0) { n += lastRow - hr - 1; return; }
+    var rows = lastRow - hr - 1;
+    if (rows <= 0) return;
+    var st = sh.getRange(hr + 2, sc + 1, rows, 1).getDisplayValues();
+    var a = sh.getRange(hr + 2, 1, rows, Math.min(lastCol, 3)).getDisplayValues();
+    st.forEach(function (v, k) { if (!String(v[0]).trim() && a[k].some(function (x) { return String(x).trim(); })) n++; });
+  });
+  return n;
+}
+
 function releaseStock_(mt, anken, n, how, list) {
   if (!(n > 0)) return '件数が 0 なので流しませんでした';
   var all = !anken || anken === 'すべて';
@@ -621,6 +644,7 @@ function releaseStock_(mt, anken, n, how, list) {
     r.set('最終更新', new Date());
     picked++;
   }
+  LAST_RELEASED = picked;
   return (all ? 'すべての案件' : '案件「' + anken + '」') + (allL ? '' : '・リスト「' + list + '」') + 'の未対応から ' + picked + '件を' + (how === '準備まで' ? '本文作成まで（送付は待つ）' : '送付まで') + '流しました' + (picked < n ? '（未対応が ' + n + '件に足りませんでした）' : '');
 }
 
@@ -773,6 +797,7 @@ function releasePrepared_(mt, ctx, anken, n, list) {
       if (ok[x.id]) { x.row.set('流し方', '送付まで'); x.row.set(CH[x.k].cell, '送付待ち'); x.row.set('最終更新', new Date()); done++; left--; }
     });
   });
+  LAST_RELEASED = done;
   return (all ? 'すべての案件' : '案件「' + anken + '」') + 'の準備済みから ' + done + '件を送付に回しました' + (queued ? '（うち ' + queued + '件は OFZA に記載してから送ります）' : '') + (done < n ? '（本文ができている行が ' + n + '件に足りませんでした）' : '') + (stale ? '。OFZA の確認が古い ' + stale + '件は確認し直してから送れるようにします' : '');
 }
 
@@ -888,6 +913,12 @@ function api_(p) {
       var mt3 = masterTable_();
       var ctx3 = { cfg: cfg, t0: Date.now(), fetches: 0, full: true };
       var list = String(p.list || '').trim();
+      // 貼ったばかりのリストの取込が終わっていなければ、流さずに知らせる（取込の続きはすぐ動かす）
+      if (mode !== MODES[2]) {
+        var pend = pendingListRows_(list);
+        if (pend > 0) { scheduleContinue_(); return { ok: false, error: (list && list !== 'すべて' ? 'リスト「' + list + '」' : 'リスト') + 'の取込がまだ途中です（残り ' + pend + '行）。取込は自動で続けているので、1〜3分たってからもう一度「実行」を押してください', pending: pend }; }
+      }
+      LAST_RELEASED = 0;
       var text = mode === MODES[2] ? releasePrepared_(mt3, ctx3, anken, n, list) : releaseStock_(mt3, anken, n, mode === MODES[1] ? '準備まで' : '送付まで', list);
       setStages_(mt3);
       mt3.flush();
@@ -895,7 +926,7 @@ function api_(p) {
       var d = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SH.dash);
       if (d) d.getRange(DASH.last).setValue(fmt_(new Date()) + '　' + text + '（管理ツールから）');
       log_('実行', text + '（管理ツールから）');
-      return { ok: true, result: text, sheets: sheetsFor_(ctx3, anken) };
+      return { ok: true, result: text, released: LAST_RELEASED, sheets: sheetsFor_(ctx3, anken) };
     }
     // メール送信ツールで Gmail の下書きに入れた行（{sheet, row}）→ マスターの「メール」を「下書き」にする
     if (p.action === 'drafts') {

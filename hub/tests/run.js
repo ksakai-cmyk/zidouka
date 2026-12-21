@@ -520,6 +520,14 @@ test('ツールからリストを足す・リストに一括で入れる（重�
   const st = post({ action: 'status' });
   const l = st.lists.find((x) => x.name === '飲食');
   assert.deepStrictEqual([l.rows, l.stock], [2, 1]);
+  // 貼ったばかりで取込が終わっていない行があると、流さずに知らせる
+  sh.put(4, h.indexOf('会社名') + 1, '飲食2'); sh.put(4, h.indexOf('HP') + 1, 'https://inshoku2.example.jp/');
+  const rl = post({ action: 'release', list: '飲食', count: 5, mode: 'OFZA〜本文作成まで（送付は待つ）' });
+  assert.deepStrictEqual([rl.ok, rl.pending], [false, 1], JSON.stringify(rl));
+  assert.ok(/取込がまだ途中/.test(rl.error));
+  E.run_();
+  const rl2 = post({ action: 'release', list: '飲食', count: 5, mode: 'OFZA〜本文作成まで（送付は待つ）' });
+  assert.deepStrictEqual([rl2.ok, rl2.released], [true, 2], JSON.stringify(rl2));
   assert.strictEqual(post({ action: 'addAnken', name: '新案件' }).ok, true);
   assert.ok(E.readAnken_()['新案件']);
 });
