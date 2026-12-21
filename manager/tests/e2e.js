@@ -138,6 +138,8 @@ const server = https.createServer({ cert: fs.readFileSync(CERT), key: fs.readFil
 
   await test('OFZA の結果が入ると、振り分けてフォーム送信ツールのタブに配り、フォーム送信ツールに本文作成→送信を指示する', async () => {
     const o = hub.getSheetByName('OFZA確認');
+    // 管理ツールが統合ブックを1回まわして、OFZA確認タブに3社が入るのを待つ（入る前に結果を書くと、書いた行がない）
+    await until(() => { let n = 0; for (let r = 2; r <= o.getLastRow(); r++) if (o.cell(r, 8)) n++; return n >= 3; }, 15000, 'OFZA確認タブに3社');
     for (let r = 2; r <= o.getLastRow(); r++) if (o.cell(r, 8)) { o.put(r, 65, 'ofza問題なし'); o.put(r, 32, '照合済み'); }
     // 1分ごとの見回りを待たずに進める
     for (let i = 0; i < 6; i++) {

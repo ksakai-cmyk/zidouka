@@ -77,7 +77,7 @@ async function renderJob() {
   if (!j) { $('job').innerHTML = ''; return; }
   const phase = j.phase === 'ofza' ? `OFZA 照合を待っています${j.waitingLeft ? `（残り ${j.waitingLeft.toLocaleString()}件）` : ''}` : j.phase === 'tools' ? '各ツールで本文作成・送付をしています' : j.stopped ? '止めました' : '終わりました';
   const steps = (j.steps || []).map((s, i) => `<li class="${s.done ? 'done' : i === j.i ? 'cur' : ''}">${esc(MGR.TOOLS[s.tool].label)}「${esc(s.sheet)}」：${esc(MGR.CMD_LABEL[s.cmd])}</li>`).join('');
-  $('job').innerHTML = `<div><b>${esc(j.anken)}・${Number(j.count).toLocaleString()}件・${esc(j.mode)}</b>　<span class="${running ? '' : 'mut'}">${phase}</span>　<span class="mut">${fmt(j.startedAt)} 開始</span></div>` + (steps ? `<ol class="steps">${steps}</ol>` : '');
+  $('job').innerHTML = `<div><b>${esc(j.anken)}${j.list ? `（リスト：${esc(j.list)}）` : ''}・${Number(j.count).toLocaleString()}件・${esc(j.mode)}</b>　<span class="${running ? '' : 'mut'}">${phase}</span>　<span class="mut">${fmt(j.startedAt)} 開始</span></div>` + (steps ? `<ol class="steps">${steps}</ol>` : '');
 }
 
 document.addEventListener('DOMContentLoaded', async () => {

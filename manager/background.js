@@ -96,7 +96,7 @@ async function startJob({ anken, list, count, mode }) {
   if (!kind) return { ok: false, error: '流し方を選んでください' };
   const r = await hub({ action: 'release', anken, list: list || 'すべて', count, mode });
   await log(`統合ブック：${r.result}`);
-  const job = { anken: anken + (list && list !== 'すべて' ? `（リスト：${list}）` : ''), count, mode, kind, sheets: r.sheets || {}, startedAt: Date.now(), round: 0, dispatched: false,
+  const job = { anken, list: list && list !== 'すべて' ? list : '', count, mode, kind, sheets: r.sheets || {}, startedAt: Date.now(), round: 0, dispatched: false,
     phase: kind === 'send' ? 'tools' : 'ofza', steps: [], i: 0, ofzaSince: Date.now() };
   if (job.phase === 'tools') job.steps = MGR.buildSteps('send', job.sheets);
   await set({ mgr_job: job });
