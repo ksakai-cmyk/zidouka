@@ -83,9 +83,9 @@ fs.writeFileSync(path.join(OUT, 'sw.js'), sw);
 
 // 入口（アイコンを押したときの小さな画面）
 const launcher = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>営業オート</title>
-<style>body{font:14px system-ui,sans-serif;margin:0;width:300px}h1{font-size:15px;margin:10px 12px}a{display:block;padding:10px 12px;border-top:1px solid #eee;color:#111;text-decoration:none}a:hover{background:#f3f6fb}.v{color:#888;font-size:12px;margin:8px 12px}</style></head>
+<style>body{font:14px system-ui,sans-serif;margin:0;width:300px}h1{font-size:15px;margin:10px 12px}a img{width:20px;height:20px;vertical-align:-5px;margin-right:8px}a{display:block;padding:10px 12px;border-top:1px solid #eee;color:#111;text-decoration:none}a:hover{background:#f3f6fb}.v{color:#888;font-size:12px;margin:8px 12px}</style></head>
 <body><h1>営業オート</h1>
-${TOOLS.map((t) => `<a href="#" data-page="${t.key}/${t.page}">${t.label}</a>`).join('\n')}
+${TOOLS.map((t) => `<a href="#" data-page="${t.key}/${t.page}">${fs.existsSync(path.join(OUT, t.key, 'icons', 'icon32.png')) ? `<img src="${t.key}/icons/icon32.png" alt="">` : ''}${t.label}</a>`).join('\n')}
 <div class="v">v${VERSION}</div>
 <script src="launcher.js"></script></body></html>`;
 fs.writeFileSync(path.join(OUT, 'launcher.html'), launcher);
@@ -101,7 +101,7 @@ fs.writeFileSync(path.join(OUT, 'launcher.js'), `document.addEventListener('clic
 });
 `);
 // アイコンは管理ツールのものを使う
-copyDir(path.join(ROOT, 'manager', 'icons'), path.join(OUT, 'icons'));
+copyDir(path.join(ROOT, 'bundle', 'icons'), path.join(OUT, 'icons'));
 
 const manifest = {
   manifest_version: 3,
@@ -109,8 +109,8 @@ const manifest = {
   version: VERSION,
   description: 'リスト作成・OFZA 照合・問い合わせフォーム/Instagram DM 送信・メール一括送信と、まとめて動かす管理画面を1つにした拡張機能',
   minimum_chrome_version: '116',
-  icons: manifests.manager.icons,
-  action: { default_title: '営業オート', default_popup: 'launcher.html', default_icon: manifests.manager.action && manifests.manager.action.default_icon },
+  icons: { 16: 'icons/icon16.png', 32: 'icons/icon32.png', 48: 'icons/icon48.png', 128: 'icons/icon128.png' },
+  action: { default_title: '営業オート', default_popup: 'launcher.html', default_icon: { 16: 'icons/icon16.png', 32: 'icons/icon32.png', 48: 'icons/icon48.png' } },
   background: { service_worker: 'sw.js' },
   permissions: [...perms].sort(),
   host_permissions: [...hosts].sort(),
