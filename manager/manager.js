@@ -12,8 +12,9 @@ const NOTE = {
 
 async function loadSettings() {
   const { mgr_settings: s = {} } = await chrome.storage.local.get('mgr_settings');
-  $('hubUrl').value = s.hubUrl || '';
-  $('hubToken').value = s.hubToken || '';
+  const C = self.MGR_CONFIG || {};
+  $('hubUrl').value = s.hubUrl || C.hubUrl || '';
+  $('hubToken').value = s.hubToken || C.hubToken || '';
   $('autoRefill').checked = !!s.autoRefill;
   $('autoFollowup').checked = !!s.autoFollowup;
   $('followupHour').value = s.followupHour || 10;
@@ -113,7 +114,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && (ch.mgr_job || ch.mgr_log)) renderJob(); });
   renderJob();
   loadTools();
-  if (s.hubUrl && s.hubToken) loadHub(); else $('ankens').textContent = '下の「つなぎ先」に統合ブックの URL と合言葉を入れてください。';
+  if ($('hubUrl').value && $('hubToken').value) loadHub(); else $('ankens').textContent = '下の「つなぎ先」に統合ブックの URL と合言葉を入れてください。';
   setInterval(() => { if (document.visibilityState === 'visible') { loadTools(); if ($('hubUrl').value) loadHub(); } }, 60000);
 });
 // alert は使わず、記録の先頭に出す（画面が止まらないように）

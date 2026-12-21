@@ -132,7 +132,7 @@ let ticking = false;
 async function tick() {
   if (ticking) return;
   ticking = true;
-  try { await tickJob(); await tickFollowup(); await tickRefill(); }
+  try { await tickSync(); await tickJob(); await tickFollowup(); await tickRefill(); }
   catch (e) { await log('エラー：' + e.message, true); }
   finally { ticking = false; }
 }
@@ -197,6 +197,16 @@ async function tickJob() {
       await set({ mgr_job: job });
     }
   }
+}
+
+// つなぎ先が入っていれば（config.js か画面）、1時間に1回、リスト作成・OFZA にも配っておく（入れ直し・再インストールに備える）
+async function tickSync() {
+  const s = (await get('mgr_settings')) || {};
+  if (!String(s.hubUrl || DEFAULT_HUB_URL).trim() || !(s.hubToken || DEFAULT_TOKEN)) return;
+  const last = (await get('mgr_sync_at')) || 0;
+  if (Date.now() - last < 3600000) return;
+  await set({ mgr_sync_at: Date.now() });
+  try { await syncTools(await hub({ action: 'status' })); } catch (e) { await log('統合ブックにつながりません：' + e.message, true); }
 }
 
 // 毎日決まった時刻に、追撃の日を過ぎた分を送る（設定でオンのとき）

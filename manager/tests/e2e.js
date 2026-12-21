@@ -139,9 +139,13 @@ const server = https.createServer({ cert: fs.readFileSync(CERT), key: fs.readFil
   await test('OFZA の結果が入ると、振り分けてフォーム送信ツールのタブに配り、フォーム送信ツールに本文作成→送信を指示する', async () => {
     const o = hub.getSheetByName('OFZA確認');
     for (let r = 2; r <= o.getLastRow(); r++) if (o.cell(r, 8)) { o.put(r, 65, 'ofza問題なし'); o.put(r, 32, '照合済み'); }
-    await page.evaluate(() => chrome.storage.local.get('mgr_job').then(({ mgr_job: j }) => { j.ofzaSince = 0; return chrome.storage.local.set({ mgr_job: j }); }));
     // 1分ごとの見回りを待たずに進める
-    for (let i = 0; i < 3; i++) { await page.evaluate(() => chrome.alarms.create('mgr-tick', { when: Date.now() + 10, periodInMinutes: 1 })); await sleep(2500); }
+    for (let i = 0; i < 6; i++) {
+      const ph = await page.evaluate(() => chrome.storage.local.get('mgr_job').then((x) => x.mgr_job.phase));
+      if (ph === 'tools' && i > 2) break;
+      await page.evaluate(() => chrome.alarms.create('mgr-tick', { when: Date.now() + 10, periodInMinutes: 1 }));
+      await sleep(2500);
+    }
     const job = await page.evaluate(() => chrome.storage.local.get('mgr_job').then((x) => x.mgr_job));
     assert.strictEqual(job.phase, 'tools', JSON.stringify(job).slice(0, 300));
     let n = 0; for (let r = 2; r <= fs1.getLastRow(); r++) if (/^テスト/.test(fs1.cell(r, 1) || '')) n++;
