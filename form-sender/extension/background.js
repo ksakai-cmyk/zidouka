@@ -1459,3 +1459,54 @@ async function composeLoop(st) {
 
 // ---------- ③ Instagram DM（L列「問い合わせ先指定URL」・B列が Instagram の行） ----------
 importScripts('dm.js');
+
+// ---------- 管理ツール（営業オート管理）からの指示（1.9.0） ----------
+// 管理ツールの拡張機能 ID だけを受け付ける。指示は画面のボタンと同じ処理を呼ぶだけ
+const MANAGER_ID = 'efegmjjnimbfnklhkeobcjgjnnhdngje';
+async function managerStatus() {
+  const s = await getState();
+  const { composing, dm, settings } = await chrome.storage.local.get(['composing', 'dm', 'settings']);
+  return { ok: true, tool: 'form', version: chrome.runtime.getManifest().version, sheet: (settings && settings.sheetName) || '',
+    sending: !!s.running, composing: !!(composing && composing.running), dm: !!(dm && dm.running),
+    chainSend: !!(await chrome.storage.local.get('mgrChainSend')).mgrChainSend,
+    counts: (s.run && s.run.counts) || {}, total: (s.run && s.run.total) || 0 };
+}
+async function useSheet(sheet) {
+  if (!sheet) return;
+  const { settings } = await chrome.storage.local.get('settings');
+  await chrome.storage.local.set({ settings: Object.assign({}, settings || {}, { sheetName: String(sheet) }) });
+}
+chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
+  if (!sender || sender.id !== MANAGER_ID || !msg) return;
+  (async () => {
+    if (msg.cmd === 'status') return managerStatus();
+    await useSheet(msg.sheet);
+    if (msg.cmd === 'compose') return composeStart();
+    if (msg.cmd === 'send') {
+      const { composing, dm } = await chrome.storage.local.get(['composing', 'dm']);
+      if (composing && composing.running) return { ok: false, error: '本文作成の実行中です' };
+      if (dm && dm.running) return { ok: false, error: 'Instagram DM の実行中です' };
+      return start({});
+    }
+    // 本文作成 → 終わったら送信（本文作成の終わりは下の storage の見張りで拾う）
+    if (msg.cmd === 'composeThenSend') {
+      const r = await composeStart();
+      if (r && r.ok) await chrome.storage.local.set({ mgrChainSend: true });
+      return r;
+    }
+    if (msg.cmd === 'dm') return dmMessage({ type: 'dmStart' });
+    if (msg.cmd === 'stop') { await chrome.storage.local.set({ mgrChainSend: false, composeStopReq: true }); await stop('管理ツールから止めました'); return { ok: true }; }
+    return { ok: false, error: '知らない指示です：' + msg.cmd };
+  })().then(sendResponse, (e) => sendResponse({ ok: false, error: e.message }));
+  return true;
+});
+chrome.storage.onChanged.addListener(async (ch, area) => {
+  if (area !== 'local' || !ch.composing) return;
+  const was = ch.composing.oldValue && ch.composing.oldValue.running, now = ch.composing.newValue && ch.composing.newValue.running;
+  if (!was || now) return;
+  const { mgrChainSend } = await chrome.storage.local.get('mgrChainSend');
+  if (!mgrChainSend) return;
+  await chrome.storage.local.set({ mgrChainSend: false });
+  await log('管理ツールの指示：本文作成が終わったので送信を始めます');
+  start({});
+});

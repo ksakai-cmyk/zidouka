@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "一括送信ツール（Gmail画面操作）",
+  "version": "2.4.0",
+  "description": "スプレッドシートの行について、本文作成（任意）と、Gmailの画面からの1通ずつの送信を行い、シートに記録します。",
+  "permissions": [
+    "storage",
+    "tabs",
+    "scripting"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "一括送信ツールを開く"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://mail.google.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

@@ -1,0 +1,112 @@
+// ツールバーのアイコンで画面を開く（開いていれば前面へ）＋ 対象ブック固定モードの定期処理
+//
+// 役割の分け方（v1.5.0・実測にもとづく）
+//   offscreen の文書から使える拡張機能の API は chrome.runtime だけで、chrome.tabs・chrome.scripting・
+//   chrome.storage・chrome.alarms は使えない（Chrome 153 で実測）。そのため、
+//   ・offscreen：公式サイトの HTML の解析（DOMParser が必要な処理）だけ
+//   ・この service worker：定期実行（alarms）・OFZA との通信（ログイン済みタブ経由）・スプレッドシート（GAS）との通信・保存
+importScripts('logic.js', 'fixed.js');
+
+const APP_URL = chrome.runtime.getURL('app.html');
+async function openApp(hash) {
+  const tabs = await chrome.tabs.query({url: APP_URL + '*'});
+  if (tabs.length) {
+    await chrome.windows.update(tabs[0].windowId, {focused: true});
+    await chrome.tabs.update(tabs[0].id, {active: true});
+    return;
+  }
+  await chrome.tabs.create({url: APP_URL + (hash || '')});
+}
+chrome.action.onClicked.addListener(() => { openApp(); });
+
+// ------------------------------------------------------------------ offscreen（HTML の解析だけ）
+let creatingOffscreen = null;
+async function ensureOffscreen() {
+  const url = chrome.runtime.getURL('offscreen.html');
+  const has = chrome.runtime.getContexts ? (await chrome.runtime.getContexts({contextTypes: ['OFFSCREEN_DOCUMENT'], documentUrls: [url]})).length > 0 : false;
+  if (has) return;
+  if (!creatingOffscreen) {
+    creatingOffscreen = chrome.offscreen.createDocument({url: 'offscreen.html', reasons: ['DOM_PARSER'], justification: '公式サイトの HTML から会社名・電話番号を読み取るため'})
+      .catch(e => { if (!/single offscreen|only a single/i.test(String(e && e.message))) throw e; })
+      .finally(() => { creatingOffscreen = null; });
+  }
+  await creatingOffscreen;
+}
+setPageParser(async (html, url) => {
+  await ensureOffscreen();
+  const r = await chrome.runtime.sendMessage({target: 'offscreen', type: 'parse', html, url});
+  if (!r || r.error) throw new Error('ページを解析できませんでした' + (r && r.error ? '：' + r.error : ''));
+  return r.page;
+});
+
+// ------------------------------------------------------------------ 定期処理
+const ALARM = 'ofza-fixed-poll';
+async function schedule() {
+  const s = await loadSettings();
+  const want = s.fixed_mode && s.poll_enabled;
+  const cur = await chrome.alarms.get(ALARM);
+  if (!want) { if (cur) await chrome.alarms.clear(ALARM); return; }
+  if (!cur || cur.periodInMinutes !== s.poll_minutes) await chrome.alarms.create(ALARM, {periodInMinutes: s.poll_minutes, delayInMinutes: s.poll_minutes});
+}
+const store = {get: async (k) => (await chrome.storage.local.get(k))[k], set: (k, v) => chrome.storage.local.set({[k]: v})};
+
+// 自動処理と画面からの手動実行は同時に走らせない（Web Locks。待たずに、使用中ならその回はスキップ）
+async function pollOnce(trigger) {
+  const s = await loadSettings();
+  if (!s.fixed_mode) return {state: 'off'};
+  // ログアウト中は自動処理をしない（v1.5.20）
+  if (!(await authLoggedIn())) return {state: 'locked', message: 'ログアウト中のため、自動処理は止めています（ログインすると再開します）'};
+  if (trigger !== 'manual' && !s.poll_enabled) return {state: 'off'};
+  const prev = (await store.get('fixed_status')) || {};
+  const result = await navigator.locks.request('ofza-run', {ifAvailable: true}, async (lock) => {
+    if (!lock) return null;
+    await store.set('fixed_running', {at: Date.now(), trigger});
+    const keep = setInterval(() => { chrome.runtime.getPlatformInfo(() => {}); }, 20000);   // 処理中に service worker が止まらないように
+    try {
+      return await runFixedPoll({
+        settings: s, gas: (p) => gasCall(s, p), makeOfza: (st) => new Ofza(st, null, {noOpen: true}), store,
+        now: () => new Date(), keepAlive: () => {},
+        onProgress: (i, n, v) => { store.set('fixed_running', {at: Date.now(), trigger, i, n, row: v.row}); },
+      });
+    } catch (e) {
+      return {at: Date.now(), state: 'error', message: '自動処理が止まりました：' + (e && e.message || e) + '（書き戻していない行は次回やり直します）', detected: 0, processed: 0, held: 0, holds: [], written: []};
+    } finally { clearInterval(keep); await chrome.storage.local.remove('fixed_running'); }
+  });
+  if (!result) {
+    const st = {...prev, lastSkip: {at: Date.now(), trigger, reason: '実行中のためスキップ'}};
+    await store.set('fixed_status', st);
+    return {state: 'skipped', reason: '実行中のためスキップ'};
+  }
+  result.trigger = trigger;
+  result.offlineStreak = result.state === 'offline' ? (prev.offlineStreak || 0) + 1 : 0;
+  // 直近に書いた行は、前回までの分も少し残す（画面で確かめられるように）
+  result.recent = [...(result.written || []).map(w => ({...w, at: result.at})), ...(prev.recent || [])].slice(0, 100);
+  await store.set('fixed_status', result);
+  return result;
+}
+
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === ALARM) pollOnce('alarm'); });
+chrome.runtime.onStartup.addListener(() => { schedule(); });
+// 起動時に1回：chrome.storage.session はブラウザーを起動し直すと空になる。空なら、この起動で最初の1回として自動処理を動かす
+// （onStartup は読み込み方によって来ないことがあるため、こちらで確実に1回動かす。拡張機能を再読み込みしたときも1回動く）
+async function startupOnce() {
+  try {
+    const r = await chrome.storage.session.get('ofza_started');
+    if (r.ofza_started) return;
+    await chrome.storage.session.set({ofza_started: Date.now()});
+  } catch (e) { return; }
+  await schedule();
+  pollOnce('startup');
+}
+chrome.runtime.onInstalled.addListener(async (d) => { if (d.reason === 'install') openApp('#settings'); await schedule(); });
+chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.settings) schedule(); });
+chrome.runtime.onMessage.addListener((m, sender, reply) => {
+  if (!m || m.target !== 'background') return;
+  if (m.type === 'dbg-dump') { reply({text: dbg.t0 ? dbgText({mask: !!m.mask, version: chrome.runtime.getManifest().version}) : ''}); return; }
+  if (m.type === 'poll-now') { pollOnce('manual').then(reply, e => reply({state: 'error', message: String(e && e.message || e)})); return true; }
+});
+schedule();
+startupOnce();
+
+// 検証用（テストから呼ぶ）
+self.__ofzaBg = {pollOnce, schedule, ensureOffscreen};

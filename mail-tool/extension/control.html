@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>一括送信ツール</title>
+<link rel="stylesheet" href="control.css">
+</head>
+<body>
+<h1>一括送信ツール（Gmail画面操作）</h1>
+
+<section>
+  <h2>1. 担当と対象シート</h2>
+  <div class="grid">
+    <label>担当（送信に使うGmailアカウントが決まります）<select id="staff"></select></label>
+    <label>対象シート<select id="sheet"></select></label>
+  </div>
+  <div class="row">
+    <button id="btnPing">接続確認</button>
+    <button id="btnReload">一覧を読み直す</button>
+    <span id="pingInfo" class="muted"></span>
+  </div>
+  <details>
+    <summary class="muted">接続先（通常は変更不要）</summary>
+    <label>シート連携URL（Apps Scriptのウェブアプリ URL）<input id="url" type="text" placeholder="https://script.google.com/macros/s/..../exec"></label>
+    <label>合言葉（TOKEN）<input id="token" type="password"></label>
+  </details>
+</section>
+
+<section>
+  <h2>2. 送信設定</h2>
+  <div class="grid">
+    <label>送信の種類
+      <select id="kind">
+        <option value="first">初回（本文あり・J列空欄 → J列 済み・K列 送信日時）</option>
+        <option value="followup">追撃（N列=未返信・O/P列あり → Q列 済み）</option>
+      </select>
+    </label>
+    <label>1日の上限件数（全PC合計。Workspaceは最大2000）<input id="dailyCap" type="number" min="1" max="2000"></label>
+    <label>送付ペース
+      <select id="paceMode">
+        <option value="std">標準（1時間200通・間隔3〜50秒でばらつき）</option>
+        <option value="custom">カスタム（件数・間隔を自由に設定）</option>
+      </select>
+    </label>
+    <label>1時間あたりの目標件数<input id="perHour" type="number" min="1" max="400"></label>
+    <label>送信間隔のばらつき（最短・秒）<input id="minSec" type="number" min="1"></label>
+    <label>送信間隔のばらつき（最長・秒）<input id="maxSec" type="number" min="2"></label>
+    <label>送信する時間帯（開始・時）<input id="startHour" type="number" min="0" max="23"></label>
+    <label>送信する時間帯（終了・時）<input id="endHour" type="number" min="1" max="24"></label>
+    <label>テスト送信先（自分のアドレス）<input id="testTo" type="email"></label>
+  </div>
+  <div class="sched">
+    <label class="check"><input id="schedMode" type="checkbox"> 送付予約にする（Gmailの「送信日時を設定」で予約。予約した後はPCを閉じても指定の日時に送られます）</label>
+    <div class="grid">
+      <label>予約の開始日時<input id="schedStart" type="datetime-local"></label>
+      <label>1通ごとにずらす間隔（分）<input id="schedStep" type="number" min="1" max="120"></label>
+    </div>
+    <p class="muted">1通目を開始日時に、2通目以降を間隔ずつずらして予約します。予約時刻が「送信する時間帯」の外になるときは、翌日の開始時刻から続けます。Gmailで同時に予約できるのは最大100通のため、1回の実行で予約するのは100通までです。予約の操作は1通10秒ほどで進みます（送信間隔の設定は使いません）。</p>
+  </div>
+  <p class="muted" id="paceInfo"></p>
+  <p class="muted">間隔は一定にせず、短い待ち（数秒）と長い待ち（25秒〜最長）を混ぜて、1時間の目標件数に着地させます。一定のリズムでの大量送信はスパム判定やアカウント停止の原因になりやすいためです。</p>
+  <label class="check"><input id="draftOnly" type="checkbox"> 下書きまでで止める（送信しない。Gmailの「下書き」に保存するだけ。シートには書き込まず、下書き済みの行は次回から対象外になります）</label>
+  <p class="muted">本日の送信数（全PC合計）：<b id="todayCount">0</b> 件</p>
+</section>
+
+<section>
+  <h2>3. まとめて実行</h2>
+  <p class="muted">本文が空の行の本文作成をすべて終えてから、本文がある行をすべて送付します（1日の上限・時間帯の範囲で）。</p>
+  <div class="row"><button id="btnBoth" class="primary">本文作成 → 送付 をまとめて実行</button></div>
+</section>
+
+<section>
+  <h2>4. 本文作成だけ（ツールで作るとき）</h2>
+  <p class="muted">A列（会社名）とC列（HP）があり、H列（本文）が空の行に、HPを開いて読み取り、F列（特集名）・G列（件名）・H列（本文）を書き込みます。雛形は「雛形_投入」の件名・本文の雛形（①会社名・②宛名・③ジャンル）をそのまま使います。F列にジャンルが入っていればそれを優先します。D列が空ならHPに載っているメールアドレスが1つに決まるときだけ入れます。AIで作る場合は、このボタンを押さなければ何もしません。</p>
+  <div class="row">
+    <button id="btnCompose" class="primary">本文作成を開始</button>
+    <button id="btnComposeStop" class="danger" disabled>停止</button>
+    <span id="composeStatus" class="muted"></span>
+  </div>
+</section>
+
+<section>
+  <h2>5. 送付だけ</h2>
+  <label class="check"><input id="requireApproval" type="checkbox"> I列が「承認」の行だけ送る（オフなら、本文（G・H列）とD列があり、J列が空の行をすべて送る）</label>
+  <div class="row">
+    <button id="btnLoad">対象を読み込む</button>
+    <button id="btnTest">テスト送信（1件目を自分宛てに）</button>
+    <button id="btnUndraft">下書きの記録を消す</button>
+  </div>
+  <div class="row">
+    <button id="btnStart" class="primary">送信開始</button>
+    <button id="btnUrgent">急ぎだけ送る</button>
+    <button id="btnStop" class="danger" disabled>停止</button>
+    <span id="status" class="muted">待機中</span>
+  </div>
+  <p class="muted">急ぎ：R列「急ぎ」にチェックが入った行は、いつも先に送ります。「急ぎだけ送る」は急ぎの行だけを実行します（送信中に押すと、今の1通の次に急ぎの行を差し込みます）。下書き・予約の設定もそのまま使います。</p>
+  <p class="muted">送信中は、このウィンドウとGmailのタブを閉じないでください。PCがスリープすると止まります。</p>
+  <div id="queueInfo" class="muted"></div>
+</section>
+
+<section>
+  <h2>ログ</h2>
+  <label class="check"><input id="debug" type="checkbox"> デバッグ表示（Gmail操作の工程ごとの時間、本文作成で読んだページ・③の候補・②の判定を出す）</label>
+  <div class="row"><button id="btnClearLog">ログを消す</button><button id="btnCopyLog">ログをコピー</button></div>
+  <pre id="log"></pre>
+</section>
+
+<script src="defaults.js"></script>
+<script src="compose.js"></script>
+<script src="control.js"></script>
+</body>
+</html>

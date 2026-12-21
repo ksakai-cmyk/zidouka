@@ -223,3 +223,27 @@ function renderPage(url, wait) {
   renderChain = job.catch(() => {});
   return job;
 }
+
+// ---------- 管理ツール（営業オート管理）からの指示（v4.7） ----------
+// 「案件の不足分を集めて統合ブックへ送る」：保存してある条件で集め、終わったら一致の行をその案件へ送る（処理はツール画面の中で動く）
+const MANAGER_ID = 'efegmjjnimbfnklhkeobcjgjnnhdngje';
+chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
+  if (!sender || sender.id !== MANAGER_ID || !msg) return;
+  (async () => {
+    if (msg.cmd === 'status') {
+      const got = await chrome.storage.local.get(['lead_search', 'hub_refill', 'hub_refill_req', 'hub_refill_last', 'lead_config']);
+      const s = got.lead_search;
+      const c = got.lead_config || {};
+      return { ok: true, tool: 'list', version: chrome.runtime.getManifest().version, searching: !!(s && /^search/.test(s.phase || '') && s.phase !== 'searchDone'),
+        waiting: got.hub_refill || got.hub_refill_req || null, last: got.hub_refill_last || null, hubReady: !!(c.hubUrl && c.hubToken), keywords: String(c.keywords || '').split('\n').filter(Boolean).slice(0, 5) };
+    }
+    if (msg.cmd === 'refill') {
+      if (!msg.anken) return { ok: false, error: '案件がありません' };
+      await chrome.storage.local.set({ hub_refill_req: { anken: String(msg.anken), at: Date.now() } });
+      await openApp();
+      return { ok: true };
+    }
+    return { ok: false, error: '知らない指示です：' + msg.cmd };
+  })().then(sendResponse, (e) => sendResponse({ ok: false, error: e.message }));
+  return true;
+});

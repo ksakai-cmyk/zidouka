@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OFZA 照合・送付記録</title>
+<style>
+  :root {
+    --bg: #f4f3ef; --card: #ffffff; --ink: #1e2328; --sub: #5d6670; --line: #dcd9d1;
+    --accent: #1f5f5b; --accent-soft: #e3efed;
+    --ok: #1d6b3a; --ok-bg: #e5f3ea; --warn: #8a5a00; --warn-bg: #fdf1d8; --bad: #9b2c2c; --bad-bg: #fbe8e6; --muted-bg: #eeede8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: "Yu Gothic UI", "YuGothic", "Meiryo UI", "Hiragino Sans", "Noto Sans JP", sans-serif; font-size: 15px; line-height: 1.6; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 12px 24px; border-bottom: 1px solid var(--line); background: var(--card); gap: 12px; flex-wrap: wrap; }
+  header h1 { font-size: 17px; margin: 0; }
+  .conn { font-size: 13px; color: var(--sub); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: #bbb; margin-right: 4px; }
+  .dot.on { background: #2e9b57; } .dot.off { background: #c0453a; }
+  main { max-width: 1000px; margin: 20px auto 60px; padding: 0 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 20px 22px; margin-bottom: 16px; }
+  .card h2 { font-size: 14px; margin: 0 0 12px; color: var(--sub); letter-spacing: .04em; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 16px; }
+  .tab { padding: 9px 18px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); cursor: pointer; font: inherit; font-weight: 700; color: var(--sub); }
+  .tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  label.f { display: block; margin-bottom: 14px; }
+  label.f > span { display: block; font-size: 13px; font-weight: 700; margin-bottom: 5px; }
+  label.f small { color: var(--sub); font-weight: 400; margin-left: 6px; }
+  input[type=text], input[type=url], input[type=number], input[type=password], select, textarea { width: 100%; padding: 9px 11px; font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 7px; background: #fff; }
+  textarea { resize: vertical; min-height: 150px; font-family: ui-monospace, "Cascadia Mono", Consolas, "Yu Gothic UI", monospace; font-size: 13px; }
+  input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; } .row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 14px; }
+  @media (max-width: 640px) { .row, .row3 { grid-template-columns: 1fr; } }
+  .src { display: flex; gap: 18px; margin-bottom: 12px; flex-wrap: wrap; }
+  .src label { display: flex; gap: 6px; align-items: center; font-size: 14px; cursor: pointer; }
+  .sheetbox { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .sheetbox select { width: auto; min-width: 200px; }
+  .actions { display: flex; gap: 10px; margin-top: 8px; flex-wrap: wrap; align-items: center; }
+  button { font: inherit; font-weight: 700; padding: 9px 20px; border-radius: 7px; cursor: pointer; border: 1px solid var(--line); background: #fff; color: var(--ink); }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.danger { color: var(--bad); border-color: #e2b4b0; }
+  button.warnbtn { background: #8a3b12; color: #fff; border-color: #8a3b12; }
+  button.small { padding: 5px 12px; font-size: 13px; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.link { border: none; background: none; color: var(--accent); padding: 4px 6px; }
+  .hint { font-size: 12px; color: var(--sub); margin: -6px 0 12px; }
+  .msg { font-size: 13px; color: var(--bad); margin-top: 8px; min-height: 1em; white-space: pre-wrap; }
+  .notice { padding: 12px 14px; border-radius: 8px; background: var(--warn-bg); margin-bottom: 14px; font-size: 14px; }
+  .progress { font-size: 14px; font-weight: 700; display: flex; gap: 10px; align-items: center; min-height: 26px; }
+  .spinner { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--accent-soft); border-top-color: var(--accent); animation: spin .9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .summary { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 12px; }
+  .chip { font-size: 13px; padding: 3px 10px; border-radius: 999px; background: var(--muted-bg); font-weight: 700; }
+  .chip.ok { background: var(--ok-bg); color: var(--ok); } .chip.ex { background: var(--bad-bg); color: var(--bad); } .chip.rv { background: var(--warn-bg); color: var(--warn); }
+  .tbl-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--sub); font-weight: 700; white-space: nowrap; background: #faf9f6; position: sticky; top: 0; }
+  td.n { color: var(--sub); white-space: nowrap; }
+  td.tel { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 5px; font-weight: 700; white-space: nowrap; }
+  .b-ok, .b-done { background: var(--ok-bg); color: var(--ok); }
+  .b-exclude, .b-error { background: var(--bad-bg); color: var(--bad); }
+  .b-review { background: var(--warn-bg); color: var(--warn); }
+  .b-skip, .b-wait { background: var(--muted-bg); color: var(--sub); }
+  .b-append, .b-create { background: var(--accent-soft); color: var(--accent); }
+  .confirm { border: 2px solid #8a3b12; background: #fff6ef; border-radius: 10px; padding: 14px 16px; margin: 12px 0; }
+  .confirm p { margin: 0 0 10px; }
+  .check { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; margin-bottom: 10px; }
+  .check input { margin-top: 5px; }
+  details summary { cursor: pointer; color: var(--sub); font-size: 13px; margin-bottom: 10px; }
+  .hidden { display: none !important; }
+  .saved { color: var(--ok); font-size: 13px; font-weight: 700; }
+  td .url { font-size: 11px; color: var(--sub); word-break: break-all; margin-top: 2px; }
+  .mapbox { margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 10px; overflow-x: auto; }
+  .mapbox table { border-collapse: collapse; font-size: 12px; min-width: 100%; }
+  .mapbox th, .mapbox td { border-bottom: 1px solid var(--line); padding: 4px 6px; text-align: left; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+  .mapbox select { font-size: 12px; padding: 3px 4px; min-width: 110px; }
+  .mapbox select.on { border-color: var(--accent, #1f6f5c); font-weight: 700; }
+  .mapbox tr.head td { color: var(--sub); font-weight: 700; background: #faf8f4; }
+  .mapbox .maptop { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; font-size: 13px; }
+  .mapbox .warn { color: #b3261e; margin: 4px 0; font-size: 13px; font-weight: 700; }
+  .mapbox select.bad { border-color: #b3261e; background: #fdecea; }
+  .mapbox .assign { font-size: 12px; color: var(--sub); margin: 0 0 6px; }
+  .writecols { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; font-size: 13px; }
+  .gascode { width: 100%; height: 180px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; }
+  ol.steps { margin: 0 0 10px; padding-left: 20px; font-size: 13px; line-height: 1.7; }
+  a.gsearch { display: inline-block; margin-top: 4px; font-size: 12px; }
+  .badge.b-done { background: #dff3e8; color: #17603f; font-weight: 700; }
+  .fixedbox { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: #fbfaf7; }
+  .fixedbox .stat { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+  .fixedbox table td, .fixedbox table th { font-size: 12px; }
+  tr.alert td { background: var(--bad-bg); }
+  .badge.b-alert { background: #9b2c2c; color: #fff; }
+  .badge.b-hold { background: var(--warn-bg); color: var(--warn); }
+  .cols4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0 12px; }
+  .cols4 input { width: 100%; }
+  @media (max-width: 640px) { .cols4 { grid-template-columns: 1fr 1fr; } }
+  /* ログイン（v1.5.20） */
+  body.locked > header, body.locked > main { display: none !important; }
+  #lockView { display: none; min-height: 100vh; align-items: center; justify-content: center; padding: 24px; }
+  body.locked #lockView { display: flex; }
+  .lockcard { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 32px 30px 26px; width: 100%; max-width: 380px; box-shadow: 0 10px 30px rgba(0,0,0,.06); text-align: center; }
+  .lockcard img { width: 64px; height: 64px; margin-bottom: 10px; }
+  .lockcard h1 { font-size: 18px; margin: 0 0 4px; }
+  .lockcard p { color: var(--sub); font-size: 13px; margin: 0 0 18px; }
+  .lockcard form { text-align: left; }
+  .lockcard .pwrow { display: flex; gap: 6px; }
+  .lockcard .pwrow input { flex: 1; }
+  .lockcard .err { color: var(--bad); font-size: 13px; min-height: 20px; margin: 8px 0 0; }
+  .lockcard button.primary { width: 100%; margin-top: 12px; }
+  tr.excluded td { opacity: .45; }
+</style>
+</head>
+<body class="locked">
+<div id="lockView">
+  <div class="lockcard">
+    <img src="icons/icon128.png" alt="">
+    <h1>OFZA 照合・送付記録</h1>
+    <p id="lockLead">パスワードを入れてログインしてください</p>
+    <div id="lockProgress" class="hidden" style="text-align:left;background:var(--accent-soft);border-radius:8px;padding:10px 12px;margin:0 0 16px;font-size:13px"></div>
+    <form id="lockForm" autocomplete="off">
+      <label class="f" style="margin:0"><span>パスワード</span>
+        <div class="pwrow"><input type="password" id="lockPw" autocomplete="current-password"><button class="small" type="button" id="lockShow">表示</button></div>
+      </label>
+      <div class="err" id="lockErr"></div>
+      <button class="primary" type="submit" id="lockBtn">ログイン</button>
+    </form>
+  </div>
+</div>
+<header>
+  <h1>OFZA 照合・送付記録</h1>
+  <div class="conn">
+    <span id="connState"><span class="dot"></span>OFZA：未確認</span>
+    <button class="small" id="btnLogin" type="button">OFZA を開く</button>
+    <span id="affState"></span>
+    <button class="link" id="btnBack" type="button">← 戻る</button>
+    <button class="small" id="btnSettings" type="button">設定</button>
+    <button class="small" id="btnScreenLock" type="button" title="処理は止めずに、ツールの画面をパスワードで閉じます（ほかのタブ・再読み込みでも開けません）">画面をロック</button>
+    <button class="small" id="btnLogout" type="button" title="ログアウトすると、もう一度ログインするまでこのツールを使えません（自動処理も止まります）">ログアウト</button>
+  </div>
+</header>
+
+<main>
+  <section id="viewMain">
+    <div id="setupNotice" class="notice hidden"></div>
+    <div class="tabs">
+      <button class="tab active" data-mode="check" type="button">照合する</button>
+      <button class="tab" data-mode="record" type="button">送付済みを記録する</button>
+    </div>
+
+    <div class="card">
+      <p class="hint" id="modeHint" style="margin:0 0 12px"></p>
+      <div class="src">
+        <label><input type="radio" name="src" value="paste" checked> 一覧を貼る</label>
+        <label><input type="radio" name="src" value="sheet"> スプレッドシートから</label>
+        <label id="srcFixedLabel" class="hidden"><input type="radio" name="src" value="fixed"> 対象ブック（固定）</label>
+      </div>
+      <div id="srcFixed" class="hidden">
+        <div class="fixedbox">
+          <div id="fixedTarget" class="hint" style="margin:0 0 6px"></div>
+          <div id="fixedCheckPane">
+            <div class="actions" style="margin:0 0 6px"><button class="small" id="btnPollNow" type="button">今すぐ自動処理を実行</button><span class="hint" id="pollNowMsg" style="margin:0"></span></div>
+            <div id="fixedStatus"></div>
+          </div>
+          <div id="fixedRecordPane" class="hidden">
+            <p class="hint" style="margin:0 0 8px">対象ブックから、OFZA確認（BM）が「ofza問題なし」で、「OFZA記載完了」にまだチェックが無い行を読み込みます。OFZA に書けた行（書く前後の読み直しまで確認できた行）だけに、「OFZA記載完了」のチェックを付けます。</p>
+            <label class="f"><span>読む行<small>空なら全部</small></span><span class="sheetbox"><input type="number" id="fixedFrom" min="2" placeholder="開始" style="width:90px">〜<input type="number" id="fixedTo" min="2" placeholder="終了" style="width:90px"></span></label>
+          </div>
+        </div>
+      </div>
+      <div id="srcPaste">
+        <label class="f"><span>会社の一覧<small>スプレッドシートの範囲をそのままコピーして貼ってください（見出し行ごとでも、無しでも可）。貼ると下に列分けが出るので、各列が何かを確認・変更できます。URL だけを1行に1つ貼ることもできます</small></span>
+          <textarea id="list" spellcheck="false" placeholder="会社名	代表者	電話番号	URL&#10;株式会社サンプル	山田 太郎	03-1234-5678	https://www.example.co.jp/"></textarea></label>
+        <p class="hint" id="parseInfo"></p>
+        <div id="pasteMap" class="mapbox hidden"></div>
+      </div>
+      <div id="srcSheet" class="hidden">
+        <div id="sheetNotSet" class="msg hidden" style="margin:0 0 10px">スプレッドシート連携がまだ設定されていません。右上の「設定」→「スプレッドシート連携」の手順で設定してください。</div>
+        <div class="row">
+          <label class="f"><span>スプレッドシートの URL<small>空なら、スクリプトを入れたスプレッドシート</small></span><input type="text" id="ssUrl" placeholder="https://docs.google.com/spreadsheets/d/…"></label>
+          <label class="f"><span>シート</span><span class="sheetbox"><select id="sheetSel"><option value="">（シートを読み込み中）</option></select><button class="small" id="btnSheetList" type="button">シート一覧を更新</button></span></label>
+        </div>
+        <div class="row">
+          <label class="f"><span>見出しの行</span><input type="number" id="sheetHeaderRow" min="1" value="1" style="width:90px"></label>
+          <label class="f"><span>読む行<small>空なら全部</small></span><span class="sheetbox"><input type="number" id="sheetFrom" min="2" placeholder="開始" style="width:90px">〜<input type="number" id="sheetTo" min="2" placeholder="終了" style="width:90px"></span></label>
+        </div>
+        <label class="check"><input type="checkbox" id="sheetSkipDone" checked> <span id="sheetSkipLabel">結果の列（OFZA照合）に既に書いてある行は飛ばす</span></label>
+        <div class="actions" style="margin:6px 0 0"><button class="small" id="btnSheetLoad" type="button">シートを読み込む</button><span class="hint" id="sheetInfo" style="margin:0"></span></div>
+        <div id="sheetMap" class="mapbox hidden"></div>
+        <details style="margin-top:10px"><summary>シートに書き戻す列</summary><div id="writeCols" class="writecols"></div>
+          <p class="hint" style="margin:6px 0 0">結果は見出しの行に同じ名前の列があればそこへ、無ければ右端に列を作って書きます。20社ごとに途中でも書き戻します。</p></details>
+      </div>
+      <div id="recOptions" class="hidden" style="border-top:1px solid var(--line);margin-top:14px;padding-top:14px">
+        <div class="row">
+          <label class="f"><span>書き込む欄</span>
+            <span class="sheetbox"><select id="recField"></select><button class="small" id="btnLoadCols" type="button">OFZA の欄を読み込む</button></span></label>
+          <label class="f"><span>書き込む日付<small>カレンダーから選びます（一覧に送付日の列がある行は、その日付）</small></span>
+            <span class="sheetbox"><input type="date" id="recDate"><button class="small" id="btnToday" type="button">今日</button></span></label>
+        </div>
+        <div class="row">
+          <label class="f"><span>日付の書き方</span>
+            <span class="sheetbox"><select id="recDateFmt"></select><select id="recDatePos"><option value="head">内容の前に付ける</option><option value="tail">内容の後に付ける</option><option value="inline">内容の {日付} の所に入れる</option></select></span></label>
+          <label class="f"><span>書き込む内容<small>日付以外の部分（例：GMAP　井上メール送付済み）</small></span><input type="text" id="recText" placeholder="リスト送付済み"></label>
+        </div>
+        <p class="hint" id="recPreview" style="margin-top:-6px"></p>
+        <label class="check"><input type="checkbox" id="recAllPhones"> <span>電話番号は、公式サイトにある番号をすべて登録する（既定はオン）<br><small style="color:var(--sub)">支店・店舗一覧・お客様窓口・フリーダイヤルの番号も、電話番号1〜4の空いている欄に入れます（FAX は入れません。入っている番号は変えません）。入れる直前に1つずつ OFZA で検索し、ほかの登録にある番号は入れません。欄（4つまで）に入りきらない会社は「要確認」で保留にし、登録も記録もしません。番号を集めるため、公式サイトの支店・店舗一覧などのページを5ページまで多く読みます</small></span></label>
+        <label class="check"><input type="checkbox" id="recMovedPhone"> <span>電話番号が移った登録に、最新の情報を足して記録する（既定はオン）<br><small style="color:var(--sub)">電話番号だけが合い、名前の業種・URL・所在地が違う登録は、番号が別の事業者に移ったとみなします。写しを使わずに全部の検索をし直しても今の事業者の登録が無ければ、その登録の「店舗名」欄の末尾に今の名前を、記録の欄に今の名前・URL・所在地の1行と記録の1行を足します（元の文章は消しません）。成約済み・禁止・期間内の送付記録があれば書きません</small></span></label>
+        <label class="check"><input type="checkbox" id="recPhoneOnly"> <span>電話番号だけで一致した登録にも記録する（一致が1件だけのとき・既定はオフ）<br><small style="color:var(--sub)">オフのときは、会社名・電話・代表者・URL・所在地のうち2つ以上が合う登録にだけ書きます。オンで書いた行は結果に「電話のみ一致」と表示します</small></span></label>
+      </div>
+      <div class="actions">
+        <button class="primary" id="btnRun" type="button">照合する</button>
+        <button class="danger" id="btnStop" type="button" disabled>停止</button>
+      </div>
+      <div class="msg" id="runMsg"></div>
+    </div>
+
+    <div class="card" id="resultCard">
+      <h2 id="resultTitle">結果</h2>
+      <div class="progress" id="progress"><span class="hint" style="margin:0">まだ実行していません</span></div>
+      <details class="dbg" id="dbgBox">
+        <summary>デバッグ情報（OFZA への問い合わせ・時間の記録）</summary>
+        <p class="hint" style="margin:6px 0">いま返っていない問い合わせ、問い合わせ1回ごとの応答時間、会社ごとの時間、同時の問い合わせ数の変化、タブの取り直しなどの記録です。実行中は1秒ごとに新しくなります。記録はこの拡張機能の中だけにあり、どこにも送りません。</p>
+        <div class="actions" style="margin:0 0 6px">
+          <button class="small" id="btnDbgSave" type="button">ファイルに保存</button>
+          <button class="small" id="btnDbgCopy" type="button">コピー</button>
+          <label class="check" style="margin:0"><input type="checkbox" id="dbgMask"> <span>会社名・電話番号を伏せる</span></label>
+          <span class="hint" id="dbgMsg" style="margin:0"></span>
+        </div>
+        <pre id="dbgPre" style="max-height:420px;overflow:auto;white-space:pre-wrap;font-size:12px;background:var(--bg2, #f6f6f4);padding:8px;border-radius:6px"></pre>
+      </details>
+      <div class="summary" id="summary"></div>
+      <div class="confirm hidden" id="confirmBox">
+        <p id="confirmText"></p>
+        <div class="actions" style="margin-top:0">
+          <button class="warnbtn" id="btnExecute" type="button">OFZA に記録する</button>
+          <button id="btnCancel" type="button">やめる</button>
+          <button class="small" id="btnPickAll" type="button" title="表の「記録する」の印を全部の行に付けます">全部に印を付ける</button>
+          <button class="small" id="btnPickNone" type="button" title="表の「記録する」の印を全部外します（記録したい行だけ印を付け直せます）">全部の印を外す</button>
+        </div>
+      </div>
+      <div class="actions" id="resultActions" style="margin:0 0 12px">
+        <button class="small warnbtn hidden" id="btnResume" type="button" title="記録できなかった行とまだ記録していない行だけ、登録を確かめ直してから記録します（ほかの行の準備はやり直しません）">記録できなかった分を再開</button>
+        <button class="small hidden" id="btnCopyOk" type="button">送付OKの会社をコピー</button>
+        <button class="small hidden" id="btnCopyDone" type="button">記載済みの会社をコピー（送付依頼用）</button>
+        <label class="check hidden" id="onlyDoneBox" style="margin:0"><input type="checkbox" id="onlyDone"> 記載済みだけ表示</label>
+        <button class="small hidden" id="btnCsv" type="button">結果をCSVで保存</button>
+        <button class="small hidden" id="btnCopyRecorded" type="button">記録済みの会社もコピー（依頼文の取り戻し用）</button>
+        <button class="small" id="btnReqHist" type="button">依頼文の履歴（直近3回）</button>
+        <span class="saved hidden" id="copied">コピーしました</span>
+        <span class="hint" id="sheetWriteInfo" style="margin:0"></span>
+      </div>
+      <div id="reqHistBox" class="hidden" style="margin:0 0 12px"></div>
+      <div class="tbl-wrap"><table id="table" class="hidden">
+        <thead><tr><th>No</th><th>会社名</th><th>電話番号</th><th>結果</th><th>詳細</th><th>OFZA ID</th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <section id="viewSettings" class="hidden">
+    <form id="settingsForm" autocomplete="off">
+      <div class="card">
+        <h2>OFZA</h2>
+        <label class="f"><span>OFZA のアドレス</span><input type="url" name="ofza_base" placeholder="https://apexline.ofza.biz"></label>
+        <div class="row">
+          <label class="f"><span>所属<small>送付記録を書く欄の初期値（記録の画面で変更できます）</small></span>
+            <select name="affiliation"><option value="">選択してください</option>
+              <option value="MV">MV（備考【MV】）</option><option value="AP">AP（備考【AP】）</option><option value="FS">FS（備考【FS】）</option>
+              <option value="RF">RF（備考【RF】）</option><option value="SSS">SSS（情報）</option></select></label>
+          <label class="f"><span>送付済みとみなす期間<small>送付日（照合では今日）から、この期間内に送付記録があれば「送付済み」</small></span>
+            <span class="sheetbox"><input type="number" name="resend_value" min="0" max="365" style="width:90px"><select name="resend_unit"><option value="month">か月以内</option><option value="day">日以内</option></select></span></label>
+        </div>
+        <label class="f"><span>送付済みとみなす言葉<small>備考・情報などの欄で、日付と一緒にこの言葉がある行を「送付済み」として扱います（カンマ区切り）</small></span><input type="text" name="sent_keywords" placeholder="送付済,送信済,追撃済"></label>
+        <div class="row">
+          <label class="f"><span>画面誘導とみなす言葉<small>照合・記録・固定モードで共通</small></span><input type="text" name="screen_keywords" placeholder="画面誘導"></label>
+          <label class="f"><span>Zoom・商談とみなす言葉<small>英字の大小は区別しない</small></span><input type="text" name="meeting_keywords" placeholder="Zoom,商談"></label>
+        </div>
+        <div class="row">
+          <label class="f"><span>問い合わせとみなす言葉</span><input type="text" name="inquiry_keywords" placeholder="問い合わせ,問合せ,問い合せ,問合わせ"></label>
+          <span></span>
+        </div>
+        <div class="row3">
+          <label class="f"><span>Zoom・商談を見る期間<small>0 なら見ない</small></span><span class="sheetbox"><input type="number" name="meeting_period_value" min="0" max="3650" style="width:80px"><select name="meeting_period_unit"><option value="month">か月以内</option><option value="day">日以内</option></select></span></label>
+          <label class="f"><span>画面誘導を見る期間</span><span class="sheetbox"><input type="number" name="screen_period_value" min="0" max="3650" style="width:80px"><select name="screen_period_unit"><option value="month">か月以内</option><option value="day">日以内</option></select></span></label>
+          <label class="f"><span>問い合わせを見る期間</span><span class="sheetbox"><input type="number" name="inquiry_period_value" min="0" max="3650" style="width:80px"><select name="inquiry_period_unit"><option value="month">か月以内</option><option value="day">日以内</option></select></span></label>
+        </div>
+        <div class="f" style="margin-bottom:8px"><span>記録を探す欄<small>送付・画面誘導・Zoom/商談・問い合わせごとに、見る欄を選べます</small></span>
+          <div class="actions" style="margin:4px 0"><button class="small" type="button" id="btnHistLoad">OFZA から欄を読み込んで選ぶ</button><button class="small" type="button" id="btnHistAuto">自動（全部の備考と Memo）に戻す</button></div>
+          <p class="hint" id="histState" style="margin:0 0 4px;white-space:pre-wrap"></p>
+          <div class="tbl-wrap" id="histOut"></div>
+        </div>
+        <p class="hint" style="margin:-4px 0 8px">当日以降の ToDo がある登録、上の言葉と日付がある行（期間内）がある登録は、送付OKにせず、送付記録も書きません（当日より前の ToDo は昔の残りとして扱い、止めません）。年や日付が書かれておらず期間を決められない行は「要確認」にします。</p>
+        <div class="actions" style="margin:0 0 4px"><button class="small" type="button" id="btnTodoLearn">ToDo タブの読み取りを設定する</button><button class="small" type="button" id="btnTodoClear">ToDo タブの設定を消す</button></div>
+        <p class="hint" id="todoApiState" style="margin:0 0 4px"></p>
+        <p class="hint" id="todoLearnMsg" style="margin:0 0 4px;white-space:pre-wrap"></p>
+        <div class="tbl-wrap" id="todoLearnOut"></div>
+        <div class="actions hidden" id="todoLearnUse" style="margin:4px 0 12px"><button class="small primary" type="button" id="btnTodoUse">これを使う</button><span class="hint" style="margin:0">今後は、照合・記録・固定モードで、候補の登録ごとにこの通信で ToDo タブの中身を確かめます</span></div>
+        <label class="check"><input type="checkbox" name="create_missing"> <span>OFZA に未登録の会社を記録するときは、新規登録（会社名・電話番号・URL）してから追記する<br><small style="color:var(--sub)">オフにすると、未登録の会社は記録しません（その会社は OFZA 上で「送付済み」にならず、再送防止も効きません）</small></span></label>
+        <div class="row">
+          <label class="check" style="align-items:center"><input type="checkbox" name="no_phone_create"> <span>電話番号を公開していない会社（公式サイトを開けて、番号が載っていない）は、電話番号1に仮の番号を入れて新規登録する。仮の番号は「000」で始まる11桁を登録のたびに作り、OFZA に登録が無い番号だけを使います（照合・重複の確認には使いません）</span></label>
+          <span></span>
+        </div>
+        <details style="margin:0 0 12px"><summary>同じ事業者の判定（一致率）</summary>
+          <p class="hint" style="margin:6px 0">検索で見つかった登録ごとに、会社名・電話・URL・代表者・住所のうち<b>両方に値がある項目だけ</b>で比べ、一致率を出します（重み：電話・URL・住所 3、会社名・代表者 2。一部一致は半分）。</p>
+          <ul class="hint" style="margin:0 0 6px 18px;padding:0">
+            <li>同じ事業者：2項目以上一致し、一致率がこの基準以上</li>
+            <li>別の事業者：一致は1項目以下で一致率が基準未満、かつ住所か URL が違う（法人格の無い店名などは、電話が違うときも）。成約済みなどの判定にも使いません</li>
+            <li>どちらとも言えない（名前しか比べられないなど）：今までどおり要確認</li>
+          </ul>
+          <label class="f" style="max-width:320px"><span>同じ事業者と見なす一致率（％）<small>20〜90（初期値 50）</small></span><input type="number" name="same_ratio" min="20" max="90"></label>
+        </details>
+        <details style="margin:0 0 12px"><summary>処理の速さ（同時に処理する数）</summary>
+          <p class="hint" style="margin:6px 0">複数の会社を同時に調べて、1社あたりの時間を短くします。社数を増やしても、OFZA への負担は「同時の問い合わせ」と「間隔」で抑えます（ページの読み込みを待っている会社がいても、ほかの会社の検索が進みます）。OFZA に負担をかけすぎないよう、問い合わせの数と間隔は全体で制限します。OFZA の応答が遅い・一時的なエラーが増えるときは、数を減らすか間隔を広げてください。記録（OFZA への書込み）は「同時に記録する社数」まで同時に進めます（同じ登録への書き込みは1つずつ）。</p>
+          <div class="row3">
+            <label class="f"><span>同時に調べる社数<small>1〜10（初期値 6）</small></span><input type="number" name="parallel_companies" min="1" max="10"></label>
+            <label class="f"><span>OFZA のタブの数（試し）<small>1〜4（初期値 1）。2枚以上にすると、開いている OFZA のタブを使い、足りなければ見えないタブで開いて、問い合わせを分けて送ります</small></span><input type="number" name="ofza_tabs" min="1" max="4"></label>
+            <label class="f"><span>同時に記録する社数<small>1〜6（初期値 3）。OFZA に書き込むとき、同時に何社まで進めるか。同じ登録への書き込みは1つずつ行います</small></span><input type="number" name="record_parallel" min="1" max="6"></label>
+            <label class="f"><span>公式サイトの先読み<small>1〜12（初期値 6）。OFZA の検索とは別に、先の会社の公式サイトを同時にいくつ読んでおくか</small></span><input type="number" name="site_parallel" min="1" max="12"></label>
+            <label class="f"><span>OFZA の応答を待つ秒数<small>5〜120（初期値 45）。読むだけの問い合わせ（検索・登録の読み込み）が、この秒数で返らなければ打ち切って1回やり直します。書き込みは打ち切りません</small></span><input type="number" name="ofza_timeout_sec" min="5" max="120"></label>
+            <label class="f"><span>OFZA への同時の問い合わせ（はじめ）<small>1〜8（初期値 4）。自動調整がオンなら、ここから増減します</small></span><input type="number" name="ofza_max_inflight" min="1" max="8"></label>
+            <label class="f"><span>同時の問い合わせの上限（自動のとき）<small>1〜16（初期値 10）。OFZA との通信が HTTP/2 なら、この数まで同時に送れます。HTTP/1.1 のときは、ブラウザーの決まりで 6 本まで（タブを増やしても同じ）。方式は自動で調べ、内訳に出します</small></span><input type="number" name="ofza_inflight_cap" min="1" max="16"></label>
+            <label class="f"><span>問い合わせの間隔（ミリ秒）<small>0〜2000（初期値 150）</small></span><input type="number" name="ofza_min_gap_ms" min="0" max="2000"></label>
+          </div>
+          <div class="row3">
+            <label class="f"><span>表示して読むページ（同時）<small>1〜4（初期値 1）。Google マップなど、開いて表示しないと中身が出ないページを、見えないタブで同時にいくつ開くか。重いページを同時に開くと1件ずつも遅くなるため、1件をおすすめします。店名と電話番号が出た時点で読み終えます</small></span><input type="number" name="render_parallel" min="1" max="4"></label>
+          </div>
+          <label class="check"><input type="checkbox" name="ofza_auto_inflight"> <span>同時の問い合わせ数を自動で調整する（おすすめ）<br><small style="color:var(--sub)">OFZA の応答が速いまま順番待ちがあれば1本ずつ増やし（上限まで）、時間切れ・一時エラー・応答が大きく遅くなったときはすぐ減らします</small></span></label>
+          <label class="check"><input type="checkbox" name="portal_skip_with_phone"> <span>一覧に会社名と電話番号がある行は、Google マップなどの掲載サイトのページを読まない（速くなります）<br><small style="color:var(--sub)">一覧の会社名・電話番号での検索と、登録済みの URL との照合は今までどおり行います。ただし、掲載サイトにだけ出ている別の電話番号での登録は探さなくなります。誤送付を防ぐため初期値はオフです</small></span></label>
+        </details>
+        <div class="row">
+          <label class="f"><span>代表者名の検索</span>
+            <select name="rep_search"><option value="search">検索する（会社名とは別に、OFZA の検索欄で代表者名を検索。見つからなくても問題なし）</option><option value="off">検索しない（未実施と記録し、代表者が分かる会社は要確認）</option></select></label>
+          <label class="f"><span>顧客の詳細ページの URL<small>{id} が顧客 ID に置き換わります。空なら ID だけ記録</small></span><input type="text" name="detail_url_template" placeholder="OFZA で顧客を開いたときのアドレスの ID 部分を {id} に"></label>
+        </div>
+        <details>
+          <summary>詳しい設定（通常は変更不要）</summary>
+          <div class="row3">
+            <label class="f"><span>ワークスペース ID</span><input type="number" name="workspace_id"></label>
+            <label class="f"><span>新規登録先のリスト ID</span><input type="number" name="group_id"></label>
+            <label class="f"><span>URL の項目名</span><input type="text" name="url_field"></label>
+          </div>
+          <div class="row">
+            <label class="f"><span>契約状況の項目名</span><input type="text" name="contract_field"></label>
+            <label class="f"><span>「契約済み」を表す値</span><input type="text" name="contracted_value"></label>
+          </div>
+        </details>
+      </div>
+      <div class="card">
+        <h2>OFZA との対応を確認<small style="font-weight:400;color:var(--sub);font-size:12px">　読み取りだけ。OFZA には何も書きません</small></h2>
+        <p class="hint" style="margin:0 0 10px">このツールが OFZA のどの項目を使い、どう検索し、新規登録で何を入れるかを、実際の OFZA で確かめられます。OFZA にログインしてから押してください。</p>
+        <div class="actions" style="margin:0 0 10px"><button class="small" type="button" id="btnDiagCols">OFZA の項目と使い方を見る</button>
+          <span class="sheetbox"><input type="text" id="diagQuery" placeholder="会社名 または 電話番号" style="width:240px"><button class="small" type="button" id="btnDiagSearch">検索してみる</button></span></div>
+        <p class="hint" id="diagMsg" style="margin:0 0 8px"></p>
+        <div class="tbl-wrap" id="diagOut"></div>
+        <details style="margin-top:10px" open>
+          <summary>新規登録するときに入れる内容</summary>
+          <div class="tbl-wrap" id="diagCreate"></div>
+        </details>
+      </div>
+      <div class="card">
+        <h2>対象ブック固定モード</h2>
+        <p class="hint" style="margin:0 0 10px">決めたブック・シートを固定で使います。一定の間隔で未処理の行（会社名と公式URLが入っていて、OFZA確認が空で、B列が「対象外」でない行）を探して照合し、OFZA確認（BM）などの列に書き戻します。下のスプレッドシート連携（スクリプト第3版）が必要です。</p>
+        <label class="check"><input type="checkbox" name="fixed_mode"> <span>対象ブック固定モードを使う</span></label>
+        <div class="row">
+          <label class="f"><span>対象ブックの ID（または URL）</span><input type="text" name="fixed_spreadsheet"></label>
+          <label class="f"><span>シート</span><input type="text" name="fixed_sheet"></label>
+        </div>
+        <div class="row3">
+          <label class="f"><span>見出しの行</span><input type="number" name="fixed_header_row" min="1"></label>
+          <label class="f"><span>データの開始行</span><input type="number" name="fixed_data_row" min="2"></label>
+          <label class="f"><span>自動処理の間隔（分）</span><input type="number" name="poll_minutes" min="1" max="1440"></label>
+        </div>
+        <label class="check"><input type="checkbox" name="poll_enabled"> <span>定期的に自動で処理する（ブラウザーの起動時にも1回）。オフでも、画面の「今すぐ自動処理を実行」で動かせます</span></label>
+        <details>
+          <summary>列と見出し（通常は変更不要）</summary>
+          <p class="hint" style="margin:0 0 8px">列は文字（H・BM など）で指定します。書く前に、見出しの行のその列に右の言葉が入っているかを確かめ、違えば何も書きません。※ スクリプトが書いてよい列は BM・AF・C・D・AH と「OFZA記載完了」だけです（列を変えるとスクリプトが書込みを断ります）。</p>
+          <div class="cols4">
+            <label class="f"><span>会社名</span><input type="text" name="fc_company"></label><label class="f"><span>見出しの言葉</span><input type="text" name="fe_company"></label>
+            <label class="f"><span>公式URL</span><input type="text" name="fc_url"></label><label class="f"><span>見出しの言葉</span><input type="text" name="fe_url"></label>
+            <label class="f"><span>登録番号（電話）</span><input type="text" name="fc_phone"></label><label class="f"><span>見出しの言葉</span><input type="text" name="fe_phone"></label>
+            <label class="f"><span>案件ID</span><input type="text" name="fc_caseId"></label><label class="f"><span>見出しの言葉</span><input type="text" name="fe_caseId"></label>
+            <label class="f"><span>OFZA確認</span><input type="text" name="fc_bm"></label><label class="f"><span>見出しの言葉</span><input type="text" name="fe_bm"></label>
+            <label class="f"><span>照合結果・OFZA ID</span><input type="text" name="fc_af"></label><label class="f"><span>見出しの言葉</span><input type="text" name="fe_af"></label>
+            <label class="f"><span>登録状況</span><input type="text" name="fc_status"></label><label class="f"><span>見出しの言葉</span><input type="text" name="fe_status"></label>
+            <label class="f"><span>準備確認日時</span><input type="text" name="fc_at"></label><label class="f"><span>見出しの言葉</span><input type="text" name="fe_at"></label>
+            <label class="f"><span>対象外の表示</span><input type="text" name="fc_target"></label><span></span>
+          </div>
+        </details>
+        <div class="actions" style="margin:0"><button class="small" type="button" id="btnFixedTest">対象ブックの見出しを確かめる</button><span class="hint" id="fixedTestMsg" style="margin:0;white-space:pre-wrap"></span></div>
+        <div class="tbl-wrap" id="fixedTestOut"></div>
+      </div>
+      <div class="card">
+        <h2>スプレッドシート連携</h2>
+        <p class="hint" style="margin:0 0 10px">Google スプレッドシートから一覧を読み込み、結果を同じシートに書き戻せます。最初に1回だけ、次の手順でつなぎます（10分ほど）。</p>
+        <ol class="steps">
+          <li>つなぎたいスプレッドシートを開き、メニューの「拡張機能」→「Apps Script」を開く</li>
+          <li>最初からある文字を全部消し、下の「スクリプトをコピー」で写した中身を貼り付けて保存（💾）</li>
+          <li>上の関数の選択で「setup」を選んで「実行」→ 許可を求められたら「権限を確認」→ 自分のアカウント →「詳細」→「（安全ではないページ）に移動」→「許可」。下の実行ログに出る「合言葉」を控える</li>
+          <li>右上の「デプロイ」→「新しいデプロイ」→ 歯車で「ウェブアプリ」を選ぶ → 次のユーザーとして実行「自分」・アクセスできるユーザー「全員」→「デプロイ」→ 出てきた「ウェブアプリの URL」をコピー</li>
+          <li>下に URL と合言葉を入れて「接続確認」→「設定を保存」</li>
+        </ol>
+        <p class="msg" style="margin:0 0 8px;color:#8a5a00">v1.5.0 ではスクリプトの第3版が必要です。第1版・第2版のスクリプトを使っている人は、貼り直しと再デプロイが必要です（下の「スクリプトをコピー」→ Apps Script に貼り直して保存 →「デプロイ」→「デプロイを管理」→ ✏️ →「新バージョン」→「デプロイ」）。URL と合言葉は変わりません。</p>
+        <p class="hint" style="margin:0 0 8px">ほかのスプレッドシートも使う場合は、読み込みの画面で「スプレッドシートの URL」を入れれば同じスクリプトで読めます（自分が開けるシートに限る）。スクリプトを新しい版に貼り直したときは「デプロイ」→「デプロイを管理」→ ✏️ →「バージョン：新バージョン」→「デプロイ」（URL は変わりません）。</p>
+        <div class="actions" style="margin:0 0 8px"><button class="small" type="button" id="btnCopyGas">スクリプトをコピー</button><span class="hint" id="copyGasMsg" style="margin:0"></span></div>
+        <textarea class="gascode hidden" id="gasCode" readonly></textarea>
+        <label class="f"><span>ウェブアプリの URL<small>「デプロイを管理」に出る https://script.google.com/macros/s/AKfy…/exec（デプロイ ID の AKfy… だけでも可）。スクリプト ID（1… で始まる）では つながりません</small></span><input type="text" name="gas_url" placeholder="https://script.google.com/macros/s/AKfy…/exec"></label>
+        <p class="msg hidden" id="gasUrlMsg" style="margin:-4px 0 8px;color:#b3261e"></p>
+        <label class="f"><span>合言葉</span><input type="password" name="gas_token"></label>
+        <label class="f"><span>スプレッドシートの URL（または ID）<small>空なら、スクリプトを入れたスプレッドシート。読み込みの画面でも変えられます</small></span><input type="text" name="gas_spreadsheet" placeholder="https://docs.google.com/spreadsheets/d/…/edit"></label>
+        <div class="actions" style="margin:0"><button class="small" type="button" id="btnGasTest">接続確認</button><span class="hint" id="gasTestMsg" style="margin:0"></span></div>
+      </div>
+      <div class="card">
+        <h2>OFZA の写し（全件ナビ）で検索を減らす</h2>
+        <p class="hint" style="margin:0 0 8px">OFZA の全件を写したスプレッドシート（OFZA API 全件ナビ）の ID・名前・電話だけをこの拡張機能の中に持ち、検索の前に写しで確かめます。写しに当たりの無い検索は OFZA で行いません。</p>
+        <ul class="hint" style="margin:0 0 8px 18px;padding:0">
+          <li>会社名そのもの（一覧に無ければ屋号、それも無ければサイトの名前）と、電話の数字だけの検索は、写しに関係なく必ず OFZA で行います（写しより後に登録された会社も拾うため）</li>
+          <li>表記違い・法人格を除いた名前・サイトの名前・代表者・ハイフン入りの電話などは、写しで当たったものだけ OFZA で検索します</li>
+          <li>同じ事業者か・成約済みかなどは、今までどおり OFZA の登録を読んで決めます（写しで判定はしません）</li>
+          <li>実行のたびに全件ナビの更新日を見て、新しくなっていれば読み直します（はじめは数分かかります）。スプレッドシート連携（第4版のスクリプト）を使います</li>
+        </ul>
+        <label class="check"><input type="checkbox" name="mirror_enabled"> <span>写しで、当たりの無い検索を省く</span></label>
+        <label class="f"><span>写し（全件ナビ）の URL または ID</span><input type="text" name="mirror_nav_id" placeholder="https://docs.google.com/spreadsheets/d/…/edit"></label>
+        <div class="actions" style="margin:0"><button class="small" type="button" id="btnMirrorSync">写しを今すぐ読み込む</button><span class="hint" id="mirrorMsg" style="margin:0"></span></div>
+      </div>
+      <div class="actions">
+        <button class="primary" type="submit">設定を保存</button>
+        <span class="saved hidden" id="savedMark">保存しました</span>
+      </div>
+      <div class="msg" id="settingsMsg"></div>
+    </form>
+  </section>
+</main>
+<script src="logic.js"></script>
+<script src="fixed.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

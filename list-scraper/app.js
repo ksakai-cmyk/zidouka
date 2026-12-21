@@ -1459,7 +1459,7 @@
     }
     return { added, skipped, sent: objs.length };
   }
-  // 管理ツールから「不足分を集めて統合ブックへ送る」と頼まれたとき（app.html#hubRefill=案件名）
+  // 管理ツールから「不足分を集めて統合ブックへ送る」と頼まれたとき（background が hub_refill_req に置く）
   let hubAutoStart = false;
   async function hubAfterRun() {
     const p = (await chrome.storage.local.get('hub_refill')).hub_refill;
@@ -1477,18 +1477,21 @@
       await chrome.storage.local.set({ hub_refill_last: { at: Date.now(), anken: p.anken, ok: false, error: e.message } });
     }
   }
-  async function hubRefillFromHash() {
-    const m = location.hash.match(/^#hubRefill=(.+)$/);
-    if (!m) return;
-    const anken = decodeURIComponent(m[1]);
-    history.replaceState(null, '', location.pathname);
-    if (isRunning()) { setMsg('実行中のため、補充の依頼は今の実行が終わったあとに送ります。'); await chrome.storage.local.set({ hub_refill: { anken, at: Date.now() } }); return; }
-    if (!cfg.hubUrl || !cfg.hubToken) { setMsg('補充の依頼が来ましたが、統合ブックの URL・合言葉が入っていません。「統合ブックへ送る」で入れてください。', true); return; }
+  // 管理ツールからの補充の依頼（background が hub_refill_req に置く）を受けて集め始める
+  async function hubTakeRequest() {
+    const req = (await chrome.storage.local.get('hub_refill_req')).hub_refill_req;
+    if (!req || !req.anken) return;
+    await chrome.storage.local.remove('hub_refill_req');
+    const anken = req.anken;
+    if (!cfg.hubUrl || !cfg.hubToken) { setMsg('管理ツールから補充の依頼が来ましたが、統合ブックの URL・合言葉が入っていません。「統合ブックへ送る」で入れてください。', true); return; }
     await chrome.storage.local.set({ hub_refill: { anken, at: Date.now() } });
+    if (isRunning()) { setMsg(`実行中なので、終わったら一致の行を案件「${anken}」へ送ります。`); return; }
     addLog('info', '統合ブック', `管理ツールから案件「${anken}」の補充を頼まれたので、保存してある条件で集めます`);
     hubAutoStart = true;
     try { await startSearch(); } finally { hubAutoStart = false; }
+    if (!isRunning()) { await chrome.storage.local.remove('hub_refill'); setMsg('補充の依頼で集め始められませんでした（キーワードなどの条件を確かめてください）。', true); }
   }
+  chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.hub_refill_req && ch.hub_refill_req.newValue) hubTakeRequest(); });
 
   async function openHubModal() {
     $('hub-url').value = cfg.hubUrl || '';
@@ -1741,6 +1744,6 @@
     } else if (sites.length && hasPending()) {
       startCrawl(true);
     }
-    hubRefillFromHash();
+    hubTakeRequest();
   })();
 })();
