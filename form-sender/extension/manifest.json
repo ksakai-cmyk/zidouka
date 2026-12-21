@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "問い合わせフォーム送信ツール",
+  "version": "1.8.1",
+  "description": "スプレッドシートの送信リストをもとに、各社の問い合わせフォーム（またはInstagram DM）に入力・送信します。",
+  "permissions": [
+    "storage",
+    "tabs",
+    "scripting",
+    "alarms",
+    "power"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "問い合わせフォーム送信ツール"
+  },
+  "options_page": "options.html"
+}

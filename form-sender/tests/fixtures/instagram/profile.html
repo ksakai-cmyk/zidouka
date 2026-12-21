@@ -1,0 +1,22 @@
+<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>テスト店 (@test_shop) • Instagram</title></head>
+<body><main role="main">
+<header><h2>test_shop</h2><div role="button" tabindex="0">フォローする</div><div role="button" tabindex="0" id="msg">メッセージ</div></header>
+<div>投稿 12件</div>
+</main>
+<div role="dialog" id="notif"><span>お知らせをオンにする</span><button onclick="this.closest('[role=dialog]').remove()">後で</button></div>
+<script>
+// 「メッセージ」を押すと会話画面に切り替わる（本物の Instagram の動きをまねたもの。送信はどこにも行かない）
+document.getElementById('msg').onclick = () => {
+  document.querySelector('main').innerHTML = `<section><div id="thread" role="grid"></div>
+    <div><div contenteditable="true" role="textbox" aria-label="メッセージ..." id="box" style="min-height:20px;border:1px solid #ccc"></div>
+    <div role="button" tabindex="0" id="sendBtn">送信</div></div></section>`;
+  document.getElementById('sendBtn').onclick = () => {
+    const box = document.getElementById('box');
+    const row = document.createElement('div'); row.setAttribute('role', 'row');
+    const span = document.createElement('span'); span.textContent = box.innerText; row.appendChild(span);
+    document.getElementById('thread').appendChild(row);
+    window.__sentText = box.innerText;
+    box.innerHTML = '';
+  };
+};
+</script></body></html>

@@ -1,0 +1,19 @@
+<html><head><meta charset="utf-8"><meta name="generator" content="Wix.com Website Builder"><title>鍵屋テスト</title></head><body>
+<h1>鍵のトラブルはお任せください</h1>
+<p>お問合せはこちら</p>
+<a data-testid="linkElement" data-popupid="gjqjv" role="button" aria-haspopup="dialog" aria-label="お問い合わせ" tabindex="0" style="display:inline-block;padding:8px">お問い合わせ</a>
+<a data-testid="linkElement" data-popupid="img1" role="button" aria-haspopup="dialog" style="display:inline-block;padding:8px">image</a>
+<div id="POPUPS_ROOT"></div>
+<script>
+// Wix のライトボックス：ボタンを押すと、同じページの中にフォームが現れる
+document.querySelector('[data-popupid=gjqjv]').addEventListener('click', () => {
+  setTimeout(() => {
+    document.getElementById('POPUPS_ROOT').innerHTML = '<div role="dialog" data-testid="lightbox"><form id="comp-js07lziw" class="AYCJGp wixui-form">' +
+      '<input type="text" name="姓" placeholder="姓"><input type="text" name="名" placeholder="名">' +
+      '<input type="email" name="email" placeholder="メールアドレス" required>' +
+      '<input type="tel" name="phone" placeholder="電話番号">' +
+      '<textarea placeholder="問い合わせ内容"></textarea>' +
+      '<button data-testid="buttonElement"><span>送　信</span></button></form></div>';
+  }, 300);
+});
+</script></body></html>

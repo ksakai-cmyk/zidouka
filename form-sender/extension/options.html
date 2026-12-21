@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>問い合わせフォーム送信ツール 設定</title>
+<style>
+  body { font: 14px/1.6 sans-serif; max-width: 760px; margin: 24px auto; padding: 0 16px; color: #222; }
+  h1 { font-size: 20px; } h2 { font-size: 16px; margin-top: 28px; border-bottom: 1px solid #ddd; padding-bottom: 4px; }
+  label { display: block; margin: 10px 0 2px; font-weight: bold; }
+  input[type=text], input[type=number], input[type=password], select, textarea { width: 100%; box-sizing: border-box; padding: 6px; font-size: 14px; }
+  textarea { height: 180px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+  .hint { color: #666; font-size: 12px; font-weight: normal; }
+  button { margin-top: 20px; padding: 8px 20px; font-size: 14px; background: #1a73e8; color: #fff; border: 0; border-radius: 4px; cursor: pointer; }
+  #saved { margin-left: 12px; color: #188038; }
+  .row2 { display:flex; gap:8px; align-items:center; margin-top:8px; } button.sub { margin-top:0; padding:6px 12px; background:#fff; color:#1a73e8; border:1px solid #1a73e8; }
+</style>
+</head>
+<body>
+<h1>問い合わせフォーム送信ツール 設定</h1>
+
+<h2>データの読み込み元</h2>
+<label for="source">読み込み元</label>
+<select id="source">
+  <option value="sheet">スプレッドシート（Apps Script 連携）</option>
+  <option value="csv">CSV ファイル（ネット連携なし）</option>
+</select>
+
+<div class="only-sheet">
+  <label for="gasUrl">Apps Script ウェブアプリURL <span class="hint">https://script.google.com/macros/s/…/exec</span></label>
+  <input type="text" id="gasUrl" placeholder="https://script.google.com/macros/s/…/exec">
+  <div id="urlWarn" style="color:#c5221f;font-size:12px"></div>
+  <label for="apiKey">API キー <span class="hint">スプレッドシート「設定」タブ C2 と同じ値</span></label>
+  <input type="password" id="apiKey">
+  <div style="margin-top:10px"><button type="button" id="testConn" class="sub">接続テスト</button> <span id="connStatus"></span></div>
+</div>
+
+<h2>送信の動き</h2>
+<label for="mode">送信方法</label>
+<select id="mode">
+  <option value="auto">自動送信（本文確認済みの行をそのまま送る）</option>
+  <option value="confirm">1社ずつ確認してから送る</option>
+</select>
+<label for="speed">速度</label>
+<select id="speed">
+  <option value="fast">高速（ページ待ち1.2秒）</option>
+  <option value="normal">標準（ページ待ち2.5秒）</option>
+  <option value="slow">低速（ページ待ち4秒、重いサイト向け）</option>
+</select>
+<label for="intervalSec">送信の間隔（秒） <span class="hint">前の会社の送信ボタンを押してから、次の会社の送信ボタンを押すまでの最低間隔（探す・入力は並行して進みます）</span></label>
+<input type="number" id="intervalSec" min="0" max="600">
+<label for="parallelTabs">同時に開くタブ数 <span class="hint">（HPを開いてフォームを探し、入力するまでを同時に進める数。送信ボタンは1社ずつ押します。1〜6、初期3）</span></label>
+<input type="number" id="parallelTabs" min="1" max="6">
+<label for="platformGapMin">同じホームページサービスのサイトに続けて送るときの間隔（分） <span class="hint">（グーペなど、サービス全体で連続送信を制限しているものに配慮。初期10分）</span></label>
+<input type="number" id="platformGapMin" min="0" max="120">
+<label for="captchaWaitSec">画像認証（reCAPTCHA など）を待つ秒数 <span class="hint">（この秒数のうちに解除されなければ「要手動」にして次の会社へ。初期20秒）</span></label>
+<input type="number" id="captchaWaitSec" min="5" max="1800">
+<label><input type="checkbox" id="skipCaptcha"> 画像認証（reCAPTCHA など）があるサイトは待たずに「要手動」にする <span class="hint">（オフ：認証が出たら一時停止し、人が解いたら自動で送信）</span></label>
+
+<h2>Instagram DM <span class="hint">（初期はオフ。L列「問い合わせ先指定URL」またはB列のHPが Instagram の行に、E列の本文を DM で送ります）</span></h2>
+<div style="font-size:13px;padding:8px;border-radius:4px;background:#fce8e6;color:#c5221f">Instagram は自動での DM 送信を規約で禁止しています。続けて送るとアカウントが制限・停止されるおそれがあります。オンにする前に、DM 用のタブで送りたいアカウントにログインしておいてください。</div>
+<label><input type="checkbox" id="dmEnabled"> Instagram DM を使う <span class="hint">（オフの間はポップアップの「DM を開始」が押せません）</span></label>
+<label for="dmMode">送り方</label>
+<select id="dmMode">
+  <option value="fill">入力のみ（文面を入れるところまで。送信ボタンは自分で押す）</option>
+  <option value="auto">自動送信（送信ボタンまで押す）</option>
+</select>
+<div class="grid">
+  <div><label for="dmMinSec">次の DM までの最短秒数 <span class="hint">（30以上。初期120）</span></label><input type="number" id="dmMinSec" min="30" max="3600"></div>
+  <div><label for="dmMaxSec">最長秒数 <span class="hint">（この間でランダムに待つ。初期300）</span></label><input type="number" id="dmMaxSec" min="30" max="7200"></div>
+  <div><label for="dmDailyLimit">1日に送る上限 <span class="hint">（1〜50。初期20。日本時間の0時に戻ります）</span></label><input type="number" id="dmDailyLimit" min="1" max="50"></div>
+</div>
+
+<h2>除外キーワード <span class="hint">（1行に1つ。スプレッドシート連携時は「設定」タブの値を優先）</span></h2>
+<textarea id="keywords"></textarea>
+
+<h2>送信者情報 <span class="hint">（フォームに入力するこちら側の情報。担当ごとに複数登録できます）</span></h2>
+<div class="row2">
+  <select id="profileSel" style="width:60%"></select>
+  <button type="button" id="addProfile" class="sub">＋ 新しい送信者</button>
+  <button type="button" id="delProfile" class="sub">削除</button>
+</div>
+<div class="grid">
+  <div><label>送信者名（一覧での表示名）</label><input type="text" data-sender="id" placeholder="例：営業部 山田"></div>
+  <div><label>会社HP</label><input type="text" data-sender="website"></div>
+  <div><label>会社名</label><input type="text" data-sender="company"></div>
+  <div><label>会社名フリガナ（カタカナ）</label><input type="text" data-sender="companyKana"></div>
+  <div><label>会社名ふりがな（ひらがな）</label><input type="text" data-sender="companyHira"></div>
+  <div></div>
+  <div><label>部署</label><input type="text" data-sender="department"></div>
+  <div><label>役職</label><input type="text" data-sender="position"></div>
+  <div><label>性別</label><input type="text" data-sender="gender" placeholder="男性"></div>
+  <div><label>従業員数</label><input type="text" data-sender="employees" placeholder="25名"></div>
+  <div><label>姓</label><input type="text" data-sender="lastName"></div>
+  <div><label>名</label><input type="text" data-sender="firstName"></div>
+  <div><label>姓フリガナ（カタカナ）</label><input type="text" data-sender="lastNameKana"></div>
+  <div><label>名フリガナ（カタカナ）</label><input type="text" data-sender="firstNameKana"></div>
+  <div><label>姓ふりがな（ひらがな）</label><input type="text" data-sender="lastNameHira"></div>
+  <div><label>名ふりがな（ひらがな）</label><input type="text" data-sender="firstNameHira"></div>
+  <div><label>メールアドレス</label><input type="text" data-sender="email"></div>
+  <div><label>電話番号（ハイフンあり）</label><input type="text" data-sender="phone" placeholder="03-1234-5678"></div>
+  <div><label>FAX（必須の欄があるときだけ使います）</label><input type="text" data-sender="fax" placeholder="03-1234-5679"></div>
+  <div><label>郵便番号</label><input type="text" data-sender="zip" placeholder="100-0001"></div>
+  <div><label>都道府県</label><input type="text" data-sender="prefecture" placeholder="東京都"></div>
+  <div><label>住所（市区町村以降）</label><input type="text" data-sender="address" placeholder="千代田区千代田1-1 ○○ビル3F"></div>
+</div>
+
+
+<h3 style="margin-top:18px">この送信者の本文の雛形 <span class="hint">（A・B…と複数登録でき、ポップアップの「本文作成」で選びます。{会社名}{宛名}{ジャンル} の3か所だけが差し替わり、それ以外は1文字も変わりません）</span></h3>
+<div class="row2">
+  <select id="tplSel" style="width:30%"></select>
+  <label style="display:inline">名前 <input id="tplName" style="width:120px"></label>
+  <button type="button" id="tplAdd" class="sub">＋ 新しい雛形</button>
+  <button type="button" id="tplCopy" class="sub">この雛形を複製</button>
+  <button type="button" id="tplDel" class="sub">削除</button>
+</div>
+<label for="tplSubject">件名</label>
+<input id="tplSubject" style="width:100%">
+<label for="tplBody">本文</label>
+<textarea id="tplBody" style="height:320px;font-family:monospace"></textarea>
+<div><button id="tplReset" type="button">初期の雛形（酒井A）を入れる</button> <span class="hint">{宛名} には「名字 様」か「ご担当者 様」が入ります</span></div>
+
+<h2>画面ロック <span class="hint">（ポップアップと設定画面を開くときのパスワード。ブラウザを閉じるか30分操作がないとロックされます）</span></h2>
+<div class="row2">
+  <input type="password" id="pwOld" placeholder="今のパスワード" autocomplete="current-password" style="width:28%">
+  <input type="password" id="pwNew" placeholder="新しいパスワード" autocomplete="new-password" style="width:28%">
+  <button type="button" id="pwChange" class="sub">パスワードを変更</button>
+  <button type="button" id="lockNow" class="sub">今すぐロック</button>
+  <span id="pwMsg"></span>
+</div>
+
+<button id="save">保存</button><span id="saved"></span>
+<script src="lock.js"></script>
+<script src="defaults.js"></script>
+<script src="instagram.js"></script>
+<script src="options.js"></script>
+</body>
+</html>

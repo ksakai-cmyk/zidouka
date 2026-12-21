@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  body { font: 13px/1.5 sans-serif; width: 400px; overflow-x: hidden; margin: 0; padding: 12px; color: #222; }
+  h1 { font-size: 15px; margin: 0 0 8px; }
+  label { display: block; margin-top: 8px; font-weight: bold; }
+  select, input[type=file] { width: 100%; box-sizing: border-box; padding: 4px; }
+  .row { display: flex; gap: 8px; margin-top: 10px; }
+  button { flex: 1; padding: 7px; border-radius: 4px; border: 1px solid #1a73e8; background: #fff; color: #1a73e8; cursor: pointer; font-size: 13px; }
+  button.primary { background: #1a73e8; color: #fff; }
+  #status { margin-top: 10px; padding: 6px; background: #f1f3f4; border-radius: 4px; }
+  #log { margin-top: 8px; height: 220px; overflow: auto; font-size: 11px; background: #fafafa; border: 1px solid #eee; padding: 4px; white-space: pre-wrap; word-break: break-all; overflow-x: hidden; }
+  a { color: #1a73e8; }
+  #stats { margin-top: 8px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+  .st { background: #f8f9fa; border: 1px solid #eee; border-radius: 4px; padding: 4px; text-align: center; font-size: 11px; }
+  .st b { display: block; font-size: 15px; }
+  .ok b { color: #188038; } .ng b { color: #c5221f; } .warn b { color: #b06000; }
+  #rate { margin-top: 6px; font-weight: bold; }
+  #speed { font-size: 12px; color: #555; }
+  .tabs { display: flex; gap: 4px; margin-top: 8px; }
+  .tabs button { padding: 3px; font-size: 12px; }
+  .tabs button.on { background: #e8f0fe; }
+  .modes { display: flex; margin-top: 10px; border-bottom: 2px solid #1a73e8; }
+  .modes button { border-radius: 4px 4px 0 0; border-bottom: none; font-weight: bold; }
+  .modes button.on { background: #1a73e8; color: #fff; }
+  #clog { margin-top: 8px; height: 260px; overflow: auto; font-size: 11px; background: #fafafa; border: 1px solid #eee; padding: 4px; white-space: pre-wrap; word-break: break-all; }
+  #cstats { margin-top: 8px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+</style>
+</head>
+<body>
+<h1>問い合わせフォーム送信ツール</h1>
+<div id="conn" style="font-size:12px;color:#555">接続確認中…</div>
+
+<label for="profileId">送信者（担当）</label>
+<select id="profileId"></select>
+<div id="sheetBox"><label for="sheetSel">送信するシート</label>
+<div style="display:flex;gap:4px"><select id="sheetSel" style="flex:1"><option value="">（読み込み中…）</option></select><button id="sheetReload" title="シートの一覧をスプレッドシートから読み直す" style="width:auto;padding:0 8px">↻</button></div>
+<div id="sheetNote" style="font-size:11px;color:#1a73e8"></div></div>
+<div class="modes">
+  <button id="modeCompose">① 本文作成</button>
+  <button id="modeSend">② 送信</button>
+  <button id="modeDm">③ Instagram DM</button>
+</div>
+
+<div id="panelCompose">
+  <div style="font-size:12px;color:#555;margin-top:6px">A会社名・B HPが入っていて本文が空の行に、D件名・E本文を作って書き込みます。<b>送信はしません。</b></div>
+  <label for="tplPick">使う雛形</label>
+  <select id="tplPick"></select>
+  <div class="row">
+    <button id="compose" class="primary">本文作成を開始</button>
+    <button id="composeStop">停止</button>
+  </div>
+  <div id="composeStatus" style="margin-top:10px;padding:6px;background:#f1f3f4;border-radius:4px">待機中</div>
+  <div id="cstats"></div>
+  <div class="tabs">
+    <button id="ctabLog" class="on">ログ</button>
+    <button id="ctabDebug">会社別の詳細</button>
+  </div>
+  <div id="clog"></div>
+  <div class="row" style="margin-top:6px"><button id="cclear">本文作成のログを消去</button></div>
+</div>
+
+<div id="panelSend">
+<div style="font-size:12px;color:#555;margin-top:6px">本文作成済みにチェックがあり、ステータスが空の行を送信します。<b>本文は作りません。</b></div>
+
+<div id="csvBox" style="display:none">
+  <label for="csv">送信リストCSVを読み込む</label>
+  <input type="file" id="csv" accept=".csv,text/csv">
+  <div class="row"><button id="export">結果をCSVで保存</button></div>
+</div>
+
+<div class="row" style="margin-top:0">
+  <div style="flex:1"><label for="mode">送信方法</label>
+  <select id="mode"><option value="auto">自動送信</option><option value="confirm">1社ずつ確認</option></select></div>
+  <div style="flex:1"><label for="speedSel">速度</label>
+  <select id="speedSel"><option value="fast">高速</option><option value="normal">標準</option><option value="slow">低速（重いサイト向け）</option></select></div>
+</div>
+
+
+<div class="row">
+  <button id="start" class="primary">開始</button>
+  <button id="stop">停止</button>
+  <button id="dry" title="送信ボタンは押さず、シートにも書き込まずに、送れるかどうかだけを全行で確かめます">試験（送信しない）</button>
+</div>
+<div id="status">待機中</div>
+<div id="rate"></div>
+<div id="speed"></div>
+<div id="stats"></div>
+<details id="causeBox" style="margin-top:6px;font-size:11px;display:none"><summary>原因別・フォームの仕組み別</summary><div id="causes"></div></details>
+<div class="tabs">
+  <button id="tabLog" class="on">ログ</button>
+  <button id="tabDebug">デバッグ（会社別の詳細）</button>
+</div>
+<div id="log"></div>
+<div class="row" style="margin-top:6px">
+  <button id="exportDebug">詳細ログをCSV保存</button>
+  <button id="clearLog">ログと集計を消去</button>
+</div>
+</div>
+<div id="panelDm" style="display:none">
+  <div style="font-size:12px;color:#555;margin-top:6px">L列「問い合わせ先指定URL」（またはB列のHP）が Instagram の行に、E列の本文を DM で送ります。本文作成済みにチェックがあり、ステータスが空の行が対象です。</div>
+  <div id="dmWarn" style="font-size:12px;margin-top:6px;padding:6px;border-radius:4px;background:#fce8e6;color:#c5221f">Instagram は自動での DM 送信を規約で禁止しています。アカウントの制限・停止のおそれがあります。</div>
+  <div id="dmInfo" style="font-size:12px;margin-top:6px"></div>
+  <div class="row">
+    <button id="dmStart" class="primary">DM を開始</button>
+    <button id="dmStop">停止</button>
+  </div>
+  <div id="dmStatus" style="margin-top:10px;padding:6px;background:#f1f3f4;border-radius:4px">待機中</div>
+  <div id="dmStats" style="margin-top:8px;display:grid;grid-template-columns:repeat(3,1fr);gap:4px"></div>
+  <div class="tabs">
+    <button id="dtabLog" class="on">ログ</button>
+    <button id="dtabDebug">アカウント別の結果</button>
+  </div>
+  <div id="dlog" style="margin-top:8px;height:220px;overflow:auto;font-size:11px;background:#fafafa;border:1px solid #eee;padding:4px;white-space:pre-wrap;word-break:break-all"></div>
+  <div class="row" style="margin-top:6px"><button id="dclear">DM のログと集計を消去</button></div>
+</div>
+<div style="margin-top:8px"><a href="#" id="openOptions">設定を開く</a></div>
+<script src="lock.js"></script>
+<script src="defaults.js"></script>
+<script src="instagram.js"></script>
+<script src="popup.js"></script>
+</body>
+</html>

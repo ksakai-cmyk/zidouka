@@ -1,0 +1,12 @@
+<html><head><meta charset="utf-8"><title>お問い合わせ | テストIT</title></head><body>
+<header><form action="/search" role="search"><input type="search" name="q"><button>検索</button></form></header>
+<aside><form action="/newsletter" class="newsletter"><p>メルマガ登録</p><input type="email" name="nl_email" placeholder="メールアドレス"><button>登録</button></form></aside>
+<main><h1>お問い合わせ</h1>
+<form action="/contact.php" method="get" id="contact">
+<p><label>会社名<input type="text" name="company"></label></p>
+<p><label>部署名<input type="text" name="busho"></label></p>
+<p><label>お名前（姓）<input type="text" name="name_sei"></label> <label>（名）<input type="text" name="name_mei"></label></p>
+<p><label>メールアドレス<input type="email" name="email"></label></p>
+<p><label>お問い合わせ内容<textarea name="content"></textarea></label></p>
+<p><input type="submit" value="送信する"></p>
+</form></main></body></html>
