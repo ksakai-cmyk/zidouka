@@ -8,15 +8,22 @@ function t(name, fn) { try { fn(); ok++; console.log('  ok ' + name); } catch (e
 const sheets = { form: ['送信リスト', '送信リスト', ''], mail: ['全ジャンル'], dm: ['DM'] };
 t('一括：本文作成→送信、DM は待たない', () => {
   const s = MGR.buildSteps('all', sheets);
-  assert.deepStrictEqual(s.map((x) => x.tool + ':' + x.cmd + ':' + x.sheet), ['form:composeThenSend:送信リスト', 'mail:both:全ジャンル', 'form:dm:DM']);
-  assert.strictEqual(s[2].noWait, true);
+  assert.deepStrictEqual(s.map((x) => x.tool + ':' + x.cmd + ':' + x.sheet), ['form:compose:送信リスト', 'mail:compose:全ジャンル', 'ofza:record:統合ブック', 'form:send:送信リスト', 'mail:send:全ジャンル', 'form:dm:DM']);
+  assert.strictEqual(s[5].noWait, true);
 });
 t('準備まで：本文作成だけ、DM なし', () => {
   const s = MGR.buildSteps('prep', sheets);
   assert.deepStrictEqual(s.map((x) => x.cmd), ['compose', 'compose']);
 });
 t('準備済みを送付：送信だけ', () => {
-  assert.deepStrictEqual(MGR.buildSteps('send', sheets).map((x) => x.cmd), ['send', 'send', 'dm']);
+  assert.deepStrictEqual(MGR.buildSteps('send', sheets).map((x) => x.cmd), ['record', 'send', 'send', 'dm']);
+});
+t('OFZA の記載は、頼んだ後に done・error・busy になったら終わり', () => {
+  const step = { tool: 'ofza', cmd: 'record', startedAt: 0, recordAt: 1000 };
+  assert.strictEqual(MGR.stepDone(step, { ok: true, record: { state: 'running', at: 1000 } }, 5000), false);
+  assert.strictEqual(MGR.stepDone(step, { ok: true, record: { state: 'done', at: 500 } }, 5000), false, '前の回の done は数えない');
+  assert.strictEqual(MGR.stepDone(step, { ok: true, record: { state: 'done', at: 1000 } }, 5000), true);
+  assert.strictEqual(MGR.stepDone(step, { ok: true, record: { state: 'error', at: 1000 } }, 5000), true);
 });
 t('流し方の文字が統合ブックと同じ', () => {
   const src = require('fs').readFileSync(__dirname + '/../../hub/Code.gs', 'utf8');

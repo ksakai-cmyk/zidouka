@@ -5,7 +5,7 @@ var MGR = (function () {
   // 4つのツール（chrome://extensions の名前で探す）
   const TOOLS = {
     list: { name: 'リスト全件取得', label: 'リスト作成', min: '4.9.0' },
-    ofza: { name: 'OFZA 照合・送付記録', label: 'OFZA 照合', min: '1.5.35' },
+    ofza: { name: 'OFZA 照合・送付記録', label: 'OFZA 照合', min: '1.6.0' },
     form: { name: '問い合わせフォーム送信ツール', label: 'フォーム・DM 送信', min: '1.9.0' },
     mail: { name: '一括送信ツール（Gmail画面操作）', label: 'メール送信', min: '2.5.0' },
   };
@@ -45,20 +45,25 @@ var MGR = (function () {
   // 統合ブックの流し方（統合ブックの MODES と同じ文字）
   const MODES = ['OFZA〜送付まで（一括）', 'OFZA〜本文作成まで（送付は待つ）', '準備済みを送付'];
   const KIND = { [MODES[0]]: 'all', [MODES[1]]: 'prep', [MODES[2]]: 'send' };
-  const CMD_LABEL = { composeThenSend: '本文作成 → 送信', both: '本文作成 → 送付', compose: '本文作成', send: '送信', dm: 'Instagram DM（入力のみ・送信は人が押す）', followup: '追撃メールの送付' };
+  const CMD_LABEL = { composeThenSend: '本文作成 → 送信', both: '本文作成 → 送付', compose: '本文作成', send: '送信', dm: 'Instagram DM（入力のみ・送信は人が押す）', followup: '追撃メールの送付', record: 'OFZA への送付の記載' };
 
   // 各ツールにやってもらう順番
-  // all ＝ 本文作成 → 送信、prep ＝ 本文作成だけ、send ＝ 送信だけ（本文はできている）
+  // all ＝ 本文作成 → OFZA に記載 → 記載できた会社だけ送信、prep ＝ 本文作成だけ、send ＝ OFZA に記載 → 送信（本文はできている）
+  // 統合ブックは、OFZA に記載するまで各ツールの行を「送信待ち」（フォーム G）・承認なし（メール I）で止めている
   function buildSteps(kind, sheets) {
     sheets = sheets || {};
     const uniq = (a) => [...new Set((a || []).filter(Boolean))];
     const steps = [];
-    const formCmd = kind === 'all' ? 'composeThenSend' : kind === 'prep' ? 'compose' : 'send';
-    const mailCmd = kind === 'all' ? 'both' : kind === 'prep' ? 'compose' : 'send';
-    uniq(sheets.form).forEach((sheet) => steps.push({ tool: 'form', cmd: formCmd, sheet }));
-    uniq(sheets.mail).forEach((sheet) => steps.push({ tool: 'mail', cmd: mailCmd, sheet }));
+    if (kind === 'all' || kind === 'prep') {
+      uniq(sheets.form).forEach((sheet) => steps.push({ tool: 'form', cmd: 'compose', sheet }));
+      uniq(sheets.mail).forEach((sheet) => steps.push({ tool: 'mail', cmd: 'compose', sheet }));
+    }
+    if (kind === 'prep') return steps;
+    steps.push({ tool: 'ofza', cmd: 'record', sheet: '統合ブック' });
+    uniq(sheets.form).forEach((sheet) => steps.push({ tool: 'form', cmd: 'send', sheet }));
+    uniq(sheets.mail).forEach((sheet) => steps.push({ tool: 'mail', cmd: 'send', sheet }));
     // Instagram DM は「入力のみ」（送信ボタンは人が押す）なので、始めるだけで終わりを待たない
-    if (kind !== 'prep') uniq(sheets.dm).forEach((sheet) => steps.push({ tool: 'form', cmd: 'dm', sheet, noWait: true }));
+    uniq(sheets.dm).forEach((sheet) => steps.push({ tool: 'form', cmd: 'dm', sheet, noWait: true }));
     return steps;
   }
 
@@ -83,6 +88,10 @@ var MGR = (function () {
     const since = now - (step.startedAt != null ? step.startedAt : now);
     if (step.tool === 'form') return since > 15000 && !status.sending && !status.composing && !status.chainSend && !status.dm;
     if (step.tool === 'mail') return !!(status.last && status.last.state === 'done' && status.last.at >= (step.startedAt || 0) - 5000);
+    if (step.tool === 'ofza' && step.cmd === 'record') {
+      const r = status.record;
+      return !!(r && r.at >= (step.recordAt || 0) && /^(done|error|busy)$/.test(r.state));
+    }
     return true;
   }
 

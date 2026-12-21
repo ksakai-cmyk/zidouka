@@ -5,10 +5,18 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 const send = (m) => chrome.runtime.sendMessage(m);
 const fmt = (t) => { const d = new Date(t); const p = (n) => String(n).padStart(2, '0'); return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 const NOTE = {
-  'OFZA〜送付まで（一括）': 'ストックの古い順に件数分を、OFZA 照合 → 振り分け → 本文作成 → 送付まで続けて進めます。',
-  'OFZA〜本文作成まで（送付は待つ）': '空き時間用：OFZA 照合と本文作成までを済ませ、送らずに待ちます。あとで「準備済みを送付」で送ります。',
-  '準備済みを送付': '本文作成まで済ませてある会社を、古い順に件数分だけ送ります。',
+  'OFZA〜送付まで（一括）': '未対応の古い順に件数分を、OFZA 照合 → 振り分け → 本文作成 → OFZA に送付を記載 → 記載できた会社だけ送付まで続けて進めます。',
+  'OFZA〜本文作成まで（送付は待つ）': '空き時間用：OFZA 照合と本文作成までを済ませ、送らずに待ちます（OFZA には記載しません。NG・お断りは除外）。あとで「準備済みを送付」で送ります。',
+  '準備済みを送付': '本文作成まで済ませてある会社を、古い順に件数分だけ OFZA に送付を記載し、記載できた会社だけ送ります。',
 };
+
+// 案件ごとの段階（統合ブックの「段階」と同じ名前。古い統合ブックなら前の数え方で出す）
+const STAGE_COLS = [['未対応', '未対応'], ['OFZA確認中', 'OFZA確認中'], ['OFZA問題なし・記載待ち', '記載待ち'], ['OFZA記録済み・送付前', '送付前'], ['送付中', '送付中'], ['下書き', '下書き'], ['送付済み', '送付済み'], ['追撃候補', '追撃候補'], ['追撃対象', '追撃対象']];
+function stageNum(a, k) {
+  if (a.stages && a.stages[k] != null) return Number(a.stages[k]) || 0;
+  const old = { '未対応': a.stock, 'OFZA確認中': a.waiting, '送付中': a.sending, 'OFZA問題なし・記載待ち': a.prepared, '送付済み': a.done, '追撃対象': a.followupDue };
+  return Number(old[k]) || 0;
+}
 
 async function loadSettings() {
   const { mgr_settings: s = {} } = await chrome.storage.local.get('mgr_settings');
@@ -40,11 +48,11 @@ async function loadHub() {
   const curL = $('list').value;
   $('list').innerHTML = ['すべて'].concat(lists.map((l) => l.name)).map((n) => `<option ${n === curL ? 'selected' : ''}>${esc(n)}</option>`).join('');
   $('listNames').innerHTML = lists.map((l) => `<option value="${esc(l.name)}">`).join('');
-  $('lists').innerHTML = lists.length ? `<table><tr><th>リスト</th><th>貼った行</th><th>ストック</th><th>流し中</th><th>完了</th><th>重複・除外</th></tr>` +
+  $('lists').innerHTML = lists.length ? `<table><tr><th>リスト</th><th>貼った行</th><th>未対応</th><th>流し中</th><th>完了</th><th>重複・除外</th></tr>` +
     lists.map((l) => `<tr><td>${esc(l.name)}</td><td>${(l.rows || 0).toLocaleString()}</td><td>${l.stock.toLocaleString()}</td><td>${l.flowing.toLocaleString()}</td><td>${l.done.toLocaleString()}</td><td>${l.dup.toLocaleString()}</td></tr>`).join('') + '</table>' : 'まだリストがありません。';
   $('ankens').innerHTML = (r.stopped ? '<div class="warn">統合ブックの設定タブで「送付を止める（一括停止）」が「はい」になっています</div>' : '') +
-    `<table><tr><th>案件</th><th>ストック</th><th>OFZA待ち</th><th>送付中</th><th>準備済み</th><th>完了</th><th>追撃待ち</th><th>目標</th><th>不足</th><th></th></tr>` +
-    r.ankens.map((a) => `<tr><td>${esc(a.name)}</td><td>${a.stock.toLocaleString()}</td><td>${(a.waiting || 0).toLocaleString()}</td><td>${(a.sending || 0).toLocaleString()}</td><td>${(a.prepared || 0).toLocaleString()}</td><td>${(a.done || 0).toLocaleString()}</td><td>${(a.followupDue || 0).toLocaleString()}</td><td>${a.target == null ? '上限なし' : a.target.toLocaleString()}</td><td class="${a.shortage ? 'warn' : 'ok'}">${a.target == null ? '−' : a.shortage.toLocaleString()}</td>` +
+    `<table><tr><th>案件</th>` + STAGE_COLS.map((c) => `<th>${c[1]}</th>`).join('') + `<th>目標</th><th>不足</th><th></th></tr>` +
+    r.ankens.map((a) => `<tr><td>${esc(a.name)}</td>` + STAGE_COLS.map((c) => `<td>${stageNum(a, c[0]).toLocaleString()}</td>`).join('') + `<td>${a.target == null ? '上限なし' : a.target.toLocaleString()}</td><td class="${a.shortage ? 'warn' : 'ok'}">${a.target == null ? '−' : a.shortage.toLocaleString()}</td>` +
       `<td>${a.name !== '（案件なし）' ? `<button type="button" data-refill="${esc(a.name)}">${a.shortage ? '不足分を集める' : '追加で集める'}</button>` : ''}</td></tr>`).join('') + '</table>';
 }
 
@@ -150,7 +158,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!r || !r.ok) throw new Error(r && r.error);
         added += r.added || 0; skipped += r.skipped || 0;
       }
-      $('impMsg').textContent = `${rows.length.toLocaleString()}行を「リスト：${list}」に入れました。ストックに入った行 ${added.toLocaleString()}件・重複などで入らなかった行 ${skipped.toLocaleString()}件（どの行かは、そのタブの「統合ブック」列で分かります）`;
+      $('impMsg').textContent = `${rows.length.toLocaleString()}行を「リスト：${list}」に入れました。未対応に入った行 ${added.toLocaleString()}件・重複などで入らなかった行 ${skipped.toLocaleString()}件（どの行かは、そのタブの「統合ブック」列で分かります）`;
       $('impText').value = ''; $('impFile').value = '';
     } catch (e) { $('impMsg').textContent = `途中で止まりました（${added.toLocaleString()}件は入っています）：` + e.message; }
     finally { $('btn-import').disabled = false; loadHub(); }
@@ -186,4 +194,5 @@ document.addEventListener('DOMContentLoaded', async () => {
   setInterval(() => { if (document.visibilityState === 'visible') { loadTools(); if ($('hubUrl').value) loadHub(); } }, 60000);
 });
 // alert は使わず、記録の先頭に出す（画面が止まらないように）
+
 function alertMsg(t) { $('job').innerHTML = `<div class="warn">${esc(t)}</div>` + $('job').innerHTML; }

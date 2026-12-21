@@ -20,6 +20,13 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
       const { mgrMail, settings } = await chrome.storage.local.get(['mgrMail', 'settings']);
       return { ok: true, tool: 'mail', version: chrome.runtime.getManifest().version, open: tabs.length > 0, last: mgrMail || null, sheet: (settings && settings.sheet) || '', requireApproval: !!(settings && settings.requireApproval) };
     }
+    // Gmail の下書きに入れた行（統合ブックへ伝える分）を渡して、控えを消す
+    if (msg.cmd === 'drafts') {
+      const { hubDrafts } = await chrome.storage.local.get('hubDrafts');
+      const items = hubDrafts || [];
+      if (items.length) await chrome.storage.local.set({ hubDrafts: [] });
+      return { ok: true, items };
+    }
     if (['both', 'compose', 'send', 'followup'].includes(msg.cmd)) {
       const hash = '#auto=' + msg.cmd + (msg.sheet ? '&sheet=' + encodeURIComponent(msg.sheet) : '');
       const tabs = await chrome.tabs.query({ url });

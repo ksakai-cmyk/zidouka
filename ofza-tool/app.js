@@ -1419,7 +1419,52 @@ chrome.storage.onChanged.addListener((ch, area) => {
   if (location.hash === '#settings') { fillSettingsForm(); renderDiagCreate(); }
   if (settings.fixed_mode) { state.src = 'fixed'; document.querySelector('input[name=src][value=fixed]').checked = true; render(); }
   renderFixed();
+  autoRecordCheck();
 })();
+
+// ------------------------------------------------------------------ 営業オート管理からの自動の記録（v1.6.0）
+// 画面の「記録の準備」→（人の確認）→「OFZA に記録する」と同じ関数を、そのまま順に呼ぶ。準備（登録の確認）・一覧内の重複・
+// 書く前後の読み直し・同じ登録への書き込みを1つずつ・失敗時の確かめ直し、はすべて同じ。
+// 人が見て外していた行の代わりに、次の行は書かずに残す（「外した」として表示。統合ブックでは要確認になり、送りません）：
+//   ・電話番号だけが合う登録への追記（設定で許可していても、自動では書かない）
+//   ・準備で「記録しない」「要確認」「記録済み」などになった行（もともと書かない）
+const AUTO_RECORD_FRESH_MS = 10 * 60000;
+let autoRecording = false;
+async function autoRecordCheck() {
+  const {auto_record: a} = await chrome.storage.local.get('auto_record');
+  if (!a || a.state !== 'starting' || Date.now() - (a.at || 0) > AUTO_RECORD_FRESH_MS || autoRecording) return;
+  if (state.running || state.awaitingConfirm) { await chrome.storage.local.set({auto_record: {...a, state: 'busy', message: 'OFZA 照合ツールの画面で別の処理を実行中です（終わったら、もう一度頼んでください）'}}); return; }
+  autoRecording = true;
+  const put = (o) => chrome.storage.local.set({auto_record: {...a, ...o, updatedAt: Date.now()}});
+  try {
+    await put({state: 'running', phase: '記録の準備'});
+    settings = await loadSettings();
+    if (!settings.fixed_mode || !settings.fixed_record_gate) throw new Error('統合ブックとつないでいないため、自動の記録はしません');
+    state.src = 'fixed'; document.querySelector('input[name=src][value=fixed]').checked = true;
+    state.mode = 'record';
+    $('runMsg').textContent = '';
+    $('recDate').value = localISO(new Date()); updateRecPreview();
+    render();
+    const r1 = await withRunLock(runRecordPlan);
+    if (r1 === 'busy') throw new Error('自動処理（照合）の実行中のため、記録できませんでした。照合が終わってから、もう一度頼みます');
+    const msg = $('runMsg').textContent;
+    if (/会社の一覧がありません/.test(msg)) { await put({state: 'done', planned: 0, recorded: 0, skipped: 0, message: '記載OK の行はありませんでした'}); return; }
+    if (msg && !state.awaitingConfirm && !state.finished) throw new Error(msg);
+    const planned = state.plans.filter(Boolean);
+    const count = (a2) => planned.filter(p => p.action === a2).length;
+    if (!state.awaitingConfirm) { await put({state: 'done', planned: planned.length, recorded: 0, skipped: planned.length, message: state.phase || '記録する会社はありません'}); return; }
+    // 自動では書かない行を外す
+    state.excluded = new Set(state.items.map((it, i) => i).filter(i => state.plans[i] && state.plans[i].action === 'append' && /電話のみ一致/.test(state.plans[i].label || '')));
+    await put({state: 'running', phase: 'OFZA に記録', planned: planned.length, append: count('append'), create: count('create'), held: state.excluded.size});
+    await withRunLock(runRecordExecute);
+    const done = state.results.filter(r => r && r.kind === 'done').length;
+    const failed = state.results.filter(r => r && r.kind === 'error').length;
+    await put({state: 'done', planned: planned.length, recorded: done, failed, held: state.excluded.size, skipped: state.results.filter(r => r && r.kind === 'skip').length, checked: state.fixedChecked || 0, message: state.phase + (state.sheetWrite ? '／' + state.sheetWrite : '')});
+  } catch (e) {
+    await put({state: 'error', message: String(e && e.message || e)});
+  } finally { autoRecording = false; render(); }
+}
+chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.auto_record && ch.auto_record.newValue && ch.auto_record.newValue.state === 'starting') autoRecordCheck(); });
 
 // ------------------------------------------------------------------ デバッグ情報（v1.5.16）
 function dbgStatus() { return [state.phase, state.speed].filter(Boolean).join('　'); }

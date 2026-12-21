@@ -29,6 +29,7 @@ const DEFAULT_SETTINGS = {
   sent_keywords: '送付済,送信済,追撃済,メール,送付,追撃', // v1.5.28 で初期値に「メール・送付・追撃」を追加。 日付と一緒にこの言葉がある行を「送付済み」とみなす（照合）
   detail_url_template: '',    // 顧客の詳細ページの URL（{id} を顧客 ID に置き換える）。空なら ID だけ記録
   // ---- 対象ブック固定モード（v1.5.0）
+  fixed_record_gate: false,   // オンのとき（統合ブックとつないだとき）、記録は B 列に「記載OK」がある行だけ（本文ができて、送る会社だけを OFZA に書く）
   fixed_mode: false,          // オンにすると、下のブック・シートを固定で使い、自動で未処理の行を照合して書き戻す
   fixed_spreadsheet: '16hOUunkHLfDu0EsryDWSDd7GIZxW3x0o9P0YaWfzxDg',   // 赤塚送付_別施策用_20261116
   fixed_sheet: 'しゅん送付リスト',

@@ -205,7 +205,7 @@ test('取込：重複とリストの除外を外して、案件と管理IDを付
   assert.ok(/^H\d{6}$/.test(byName('A社')['管理ID']));
   assert.strictEqual(byName('C社')['Instagram'], 'https://www.instagram.com/c_cafe/');
   assert.strictEqual(im.getLastRow(), 1, '取込タブは見出しから下が消える（B1 の案件は残る）');
-  assert.strictEqual(byName('A社')['状況'], 'ストック');
+  assert.strictEqual(byName('A社')['状況'], '未対応');
   assert.strictEqual(hub.getSheetByName('OFZA確認').getLastRow(), 1, 'ストックのうちは OFZA に回さない');
 });
 
@@ -220,10 +220,11 @@ test('ダッシュボードで件数を選んで流す（ストックの古い�
   assert.strictEqual(byName('A社')['状況'], 'OFZA待ち');
   assert.strictEqual(byName('A社')['流し方'], '送付まで');
   assert.strictEqual(dash.cell(6, 2), false, '印は外れる');
-  const t = dash.getRange(10, 1, 3, 13).getValues();
+  const t = dash.getRange(10, 1, 3, 18).getValues();
   assert.strictEqual(t[0][0], '案件');
-  assert.strictEqual(t[0][12], '追撃待ち');
-  assert.ok(t.some((r) => r[0] === '全ジャンル' && r[10] === '上限なし' && r[11] === ''), 'ストック目標が空欄なら上限なし');
+  assert.strictEqual(t[0][1], '未対応');
+  assert.strictEqual(t[0][9], '追撃対象');
+  assert.ok(t.some((r) => r[0] === '全ジャンル' && r[16] === '上限なし' && r[17] === ''), 'ストック目標が空欄なら上限なし');
 });
 
 const ofza = hub.getSheetByName('OFZA確認');
@@ -265,7 +266,7 @@ test('OFZA の結果で振り分けて、各ツールのブックに配る', () 
   assert.strictEqual(fs1.cell(3, 12), 'https://a.example.jp/contact/');
   assert.strictEqual(fs1.cell(3, 13), byName('A社')['管理ID']);
   assert.strictEqual(fs1.cell(3, 6), false, 'F のチェックには触らない');
-  assert.strictEqual(fs1.cell(3, 7) || '', '', 'G のステータスには書かない');
+  assert.strictEqual(fs1.cell(3, 7), '送信待ち', 'OFZA に記載するまでは G＝送信待ち（送信の対象にならない）');
   assert.strictEqual(fs1.cell(1, 13), '管理ID（統合ブック）');
   const dmRow = [3, 4, 5, 6].find((r) => String(fs1.cell(r, 13)).endsWith('#DM'));
   assert.ok(dmRow, 'DM の行がある');
@@ -303,7 +304,7 @@ test('案件「メール案件」の行はメール専用の案件シートへ�
   [['会社名', 'メールアドレス', 'URL', '問い合わせURL', '問い合わせの種類'], ['M社', 'm@m.example.jp', 'https://m.example.jp/', 'https://m.example.jp/contact/', 'フォーム']]
     .forEach((r, i) => r.forEach((v, j) => im.put(i + 2, j + 1, v)));
   E.run_();
-  assert.strictEqual(byName('M社')['状況'], 'ストック');
+  assert.strictEqual(byName('M社')['状況'], '未対応');
   release('メール案件', 10);
   const m = byName('M社');
   ofza.put(ofzaRowOf(m['管理ID']), colIndex('BM'), 'ofza問題なし');
@@ -357,8 +358,45 @@ test('OFZA の確認が古い行は、次の手段を配る前に確認し直す
   assert.ok(r > 0);
 });
 
-test('送付まで流したメールの行には I「承認」が入る', () => {
-  assert.strictEqual(ms2.cell(3, 9), '承認');
+test('メールの行は OFZA に記載できるまで I「承認」を入れず、記載できたら入れる', () => {
+  assert.strictEqual(ms2.cell(3, 9) || '', '', '記載前は承認なし');
+  const id = ms2.cell(3, 19);
+  const or = ofzaRowOf(id);
+  ms2.put(3, 8, '本文'); // 一括送信ツールが本文を作った
+  E.run_();
+  assert.strictEqual(byName('M社')['メール'], '送信待ち（本文あり）');
+  assert.strictEqual(ofza.cell(or, colIndex('B')), '記載OK', '本文ができたら OFZA に記載してよい印');
+  assert.strictEqual(ms2.cell(3, 9) || '', '', 'まだ記載していないので承認なし');
+  ofza.put(or, colIndex('CA'), true); // OFZA照合ツールが記載した
+  E.run_();
+  assert.strictEqual(ms2.cell(3, 9), '承認', '記載できたので送る');
+  assert.strictEqual(byName('M社')['メール'], '送付待ち');
+});
+
+test('OFZA に記載できなかった行は送らずに要確認にする', () => {
+  const post = (o) => JSON.parse(E.doPost({ postData: { contents: JSON.stringify(o) } }).getContent());
+  const token = hub.getSheetByName('設定').getRange(1, 1, hub.getSheetByName('設定').getLastRow(), 2).getValues().find((r) => r[0] === '合言葉（ツール連携）')[1];
+  const im = hub.getSheetByName('取込');
+  im.put(1, 2, '全ジャンル');
+  [['会社名', 'URL', '問い合わせURL', '問い合わせの種類'], ['Q社', 'https://q.example.jp/', 'https://q.example.jp/contact/', 'フォーム']].forEach((row, i) => row.forEach((v, j) => im.put(i + 2, j + 1, v)));
+  E.run_();
+  release('全ジャンル', 1);
+  const id = byName('Q社')['管理ID'];
+  const or = ofzaRowOf(id);
+  ofza.put(or, colIndex('BM'), 'ofza問題なし'); ofza.put(or, colIndex('AH'), new Date());
+  E.run_();
+  let fr = 0; for (let r = 1; r <= fs1.getLastRow(); r++) if (fs1.cell(r, 13) === id) fr = r;
+  fs1.put(fr, 4, '件名'); fs1.put(fr, 5, '本文'); fs1.put(fr, 6, true);
+  E.run_();
+  assert.strictEqual(ofza.cell(or, colIndex('B')), '記載OK');
+  // OFZA照合ツールが記載せずに終わった（判断できず保留など）
+  const r = post({ token, action: 'recordDone' });
+  assert.deepStrictEqual([r.ok, r.failed], [true, 1]);
+  assert.strictEqual(byName('Q社')['状況'], '要確認');
+  assert.strictEqual(byName('Q社')['フォーム'], '中止');
+  assert.strictEqual(ofza.cell(or, colIndex('B')) || '', '', '印は外す');
+  E.run_();
+  assert.strictEqual(fs1.cell(fr, 7), '送信待ち', '送信の対象には戻さない');
 });
 
 test('空き時間に OFZA と本文作成まで済ませ、あとで準備済みを送付する', () => {
@@ -384,11 +422,22 @@ test('空き時間に OFZA と本文作成まで済ませ、あとで準備済�
   assert.strictEqual(byName('P1社')['フォーム'], '送信待ち（本文あり）');
   assert.strictEqual(byName('P2社')['フォーム'], '送信待ち');
   assert.strictEqual(byName('P3社')['メール'], '送信待ち（本文あり）');
-  const t = dash.getRange(10, 1, 3, 12).getValues().find((r) => r[0] === '全ジャンル');
-  assert.strictEqual(t[4], 2, '準備済み 2件');
+  const t = dash.getRange(10, 1, 3, 18).getValues().find((r) => r[0] === '全ジャンル');
+  assert.strictEqual(t[3], 2, 'OFZA問題なし・記載待ち 2件');
+  assert.strictEqual(byName('P1社')['段階'], 'OFZA問題なし・記載待ち');
   // 準備済みを送付（10件指定でも、本文ができている2件だけ）
   const res = release('全ジャンル', 10, '準備済みを送付');
-  assert.ok(/準備済みから 2件/.test(res), res);
+  assert.ok(/準備済みから 2件/.test(res) && /2件は OFZA に記載してから/.test(res), res);
+  assert.strictEqual(fs1.cell(r1, 7), '送信待ち', 'OFZA に記載するまでは送らない');
+  assert.strictEqual(byName('P1社')['流し方'], '送付まで');
+  E.run_();
+  const o1 = ofzaRowOf(p1['管理ID']), o3 = ofzaRowOf(p3['管理ID']), o2 = ofzaRowOf(p2['管理ID']);
+  assert.strictEqual(ofza.cell(o1, colIndex('B')), '記載OK');
+  assert.strictEqual(ofza.cell(o3, colIndex('B')), '記載OK');
+  assert.strictEqual(ofza.cell(o2, colIndex('B')) || '', '', '本文がまだの行は記載しない');
+  ofza.put(o1, colIndex('CA'), true); ofza.put(o3, colIndex('CA'), true);
+  E.run_();
+  assert.strictEqual(byName('P1社')['段階'] === '送付中' || byName('P1社')['段階'] === 'OFZA記録済み・送付前', true);
   assert.strictEqual(fs1.cell(r1, 7), '', 'G を空にして送信の対象に戻す');
   assert.strictEqual(fs1.cell(r2, 7), '送信待ち', '本文がまだの行はそのまま');
   assert.strictEqual(ms.cell(r3, 9), '承認');
@@ -403,7 +452,7 @@ test('マスターに直接入れた行にも重複チェックをして管理ID
   m.put(r, hdr.indexOf('会社名') + 1, 'Z社'); m.put(r, hdr.indexOf('HP') + 1, 'https://z.example.jp/');
   m.put(r + 1, hdr.indexOf('会社名') + 1, 'A社のコピー'); m.put(r + 1, hdr.indexOf('電話番号') + 1, '03-1111-1111');
   E.run_();
-  assert.strictEqual(byName('Z社')['状況'], 'ストック');
+  assert.strictEqual(byName('Z社')['状況'], '未対応');
   assert.strictEqual(byName('A社のコピー')['状況'], '重複');
 });
 
@@ -452,7 +501,7 @@ test('リストのタブ：貼ったら取り込み、重複は同じ行に出�
   dash.put(8, 2, '美容');
   const res = release('すべて', 10);
   dash.put(8, 2, 'すべて');
-  assert.ok(/リスト「美容」のストックから 2件/.test(res), res);
+  assert.ok(/リスト「美容」の未対応から 2件/.test(res), res);
   assert.strictEqual(byName('美容1')['状況'], 'OFZA待ち');
 });
 

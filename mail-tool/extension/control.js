@@ -388,6 +388,12 @@ async function start(opt = {}) {
           const m = await markWithRetry(s.kind, item);
           await log(`行${item.row} ${item.name} → ${item.to.join(', ')}：${s.draftOnly ? '下書き保存OK' : at ? fmtAt(at) + ' に予約OK' : '送信OK'}（送信操作 ${secs(opMs)}／記入まで ${secs(Date.now() - cycleStart)}）、シート記入 ${JSON.stringify(m.readback || (m.already ? '記入済み' : ''))}${res.note ? '（' + res.note + '）' : ''}`);
           if (!m.ok) throw new Error('読み戻しで不一致');
+          // 統合ブックに「Gmail の下書きに入れた」と伝えるため控えておく（管理ツールが取りに来る）
+          if (s.draftOnly && s.kind !== 'followup') {
+            const { hubDrafts } = await chrome.storage.local.get('hubDrafts');
+            const list = (hubDrafts || []).concat([{ sheet: item.sheet || s.sheet || '', row: item.row, at: Date.now() }]).slice(-5000);
+            await chrome.storage.local.set({ hubDrafts: list });
+          }
         } catch (e) {
           const st = await getStore();
           st.pendingMarks.push({ kind: s.kind, item });

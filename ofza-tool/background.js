@@ -132,7 +132,8 @@ chrome.runtime.onMessageExternal.addListener((m, sender, reply) => {
     if (m.cmd === 'status') {
       const s = await loadSettings();
       return {ok: true, tool: 'ofza', version: chrome.runtime.getManifest().version, fixedMode: !!s.fixed_mode, poll: !!s.poll_enabled, sheet: s.fixed_sheet, spreadsheet: s.fixed_spreadsheet,
-        loggedIn: await authLoggedIn(), running: !!(await store.get('fixed_running')) || !!mgrLoop, status: (await store.get('fixed_status')) || null};
+        loggedIn: await authLoggedIn(), running: !!(await store.get('fixed_running')) || !!mgrLoop, status: (await store.get('fixed_status')) || null,
+        recordGate: !!s.fixed_record_gate, record: (await store.get('auto_record')) || null};
     }
     // 営業オート管理から：固定モードの対象を統合ブックの「OFZA確認」タブにする（前の設定は fixed_backup に残す）
     if (m.cmd === 'config') {
@@ -140,10 +141,23 @@ chrome.runtime.onMessageExternal.addListener((m, sender, reply) => {
       if (!/^[\w-]{3,}$/.test(id)) return {ok: false, error: '統合ブックの ID が正しくありません'};
       const s = await loadSettings();
       const sheet = String(m.sheet || 'OFZA確認'), hr = Number(m.headerRow) || 1, dr = Number(m.dataRow) || 2;
-      if (s.fixed_mode && s.fixed_spreadsheet === id && s.fixed_sheet === sheet && Number(s.fixed_header_row) === hr && Number(s.fixed_data_row) === dr) return {ok: true, unchanged: true};
+      if (s.fixed_mode && s.fixed_record_gate && s.fixed_spreadsheet === id && s.fixed_sheet === sheet && Number(s.fixed_header_row) === hr && Number(s.fixed_data_row) === dr) return {ok: true, unchanged: true};
       await store.set('fixed_backup', {at: Date.now(), fixed_mode: s.fixed_mode, fixed_spreadsheet: s.fixed_spreadsheet, fixed_sheet: s.fixed_sheet, fixed_header_row: s.fixed_header_row, fixed_data_row: s.fixed_data_row});
-      await saveSettings({...s, fixed_mode: true, poll_enabled: true, fixed_spreadsheet: id, fixed_sheet: sheet, fixed_header_row: hr, fixed_data_row: dr, fixed_cols: {...DEFAULT_SETTINGS.fixed_cols}});
+      await saveSettings({...s, fixed_mode: true, poll_enabled: true, fixed_record_gate: true, fixed_spreadsheet: id, fixed_sheet: sheet, fixed_header_row: hr, fixed_data_row: dr, fixed_cols: {...DEFAULT_SETTINGS.fixed_cols}});
       return {ok: true, changed: true};
+    }
+    // 営業オート管理から：統合ブックが「記載OK」にした行を OFZA に記録する（画面の「記録の準備」→「OFZA に記録する」と同じ手順。
+    // 準備（登録の確認）・書く前後の読み直し・同じ登録への書き込みを1つずつ、はそのまま。人の確認の代わりに、迷う行は書かずに残す）
+    if (m.cmd === 'record') {
+      const s = await loadSettings();
+      if (!s.fixed_mode || !s.fixed_record_gate) return {ok: false, error: '統合ブックとつないでいないため、自動の記録はしません（管理画面から統合ブックにつないでください）'};
+      if (!(await authLoggedIn())) return {ok: false, error: 'OFZA 照合ツールにログインしていません'};
+      const at = Date.now();
+      await store.set('auto_record', {state: 'starting', at});
+      // 画面が開いていれば、画面が auto_record を見て始める。開いていなければ開く
+      const tabs = await chrome.tabs.query({url: APP_URL + '*'});
+      if (!tabs.length) await chrome.tabs.create({url: APP_URL + '#autorecord', active: false});
+      return {ok: true, started: true, at};
     }
     if (m.cmd === 'runNow') {
       if (mgrLoop) return {ok: true, already: true};

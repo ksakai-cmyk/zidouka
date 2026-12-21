@@ -131,7 +131,9 @@ const FORM_PER_RUN = 80;
 function formTool() {
   let k = 0;
   for (let r = 2; r <= fs1.getLastRow() && k < FORM_PER_RUN; r++) {
-    if (!fs1.cell(r, 1) || fs1.cell(r, 7)) continue;
+    if (!fs1.cell(r, 1)) continue;
+    if (fs1.cell(r, 7) === '送信待ち') { if (fs1.cell(r, 6) !== true) { fs1.put(r, 5, '本文'); fs1.put(r, 6, true); k++; } continue; } // 本文だけ作る
+    if (fs1.cell(r, 7)) continue;
     const dm = /#DM$/.test(fs1.cell(r, 13) || '');
     const st = dm ? pick([['送信済み', 0.7], ['DM不可', 0.3]]) : pick([['送信済み', 0.55], ['フォームなし', 0.15], ['要手動', 0.08], ['送信失敗', 0.07], ['要確認', 0.08], ['営業禁止', 0.05], ['スキップ', 0.02]]);
     fs1.put(r, 5, '本文'); fs1.put(r, 6, true); fs1.put(r, 7, st); fs1.put(r, 8, new VDate());
@@ -143,7 +145,8 @@ function formTool() {
 function mailTool() {
   let k = 0;
   for (let r = 3; r <= ms.getLastRow() && k < 300; r++) {
-    if (!ms.cell(r, 1) || ms.cell(r, 10) || ms.cell(r, 12) || ms.cell(r, 9) !== '承認') continue;
+    if (!ms.cell(r, 1) || ms.cell(r, 10) || ms.cell(r, 12)) continue;
+    if (ms.cell(r, 9) !== '承認') { if (!ms.cell(r, 8)) { ms.put(r, 8, '本文'); k++; } continue; } // 承認なし＝本文だけ作る
     if (rnd() < 0.93) { ms.put(r, 8, '本文'); ms.put(r, 10, '済み'); ms.put(r, 11, new VDate()); } else ms.put(r, 12, 'Gmail のエラー');
     k++;
   }
@@ -159,6 +162,22 @@ function mailTool() {
   }
   return k + f;
 }
+
+// OFZA照合ツールの「送付済みを記録する」（管理ツールが毎回動かす想定）：B「記載OK」の行だけ。3% は判断できず記載しない
+const recorded = {};
+function ofzaRecord() {
+  const o = hub.getSheetByName('OFZA確認');
+  let k = 0;
+  for (let r = 2; r <= o.getLastRow(); r++) {
+    if (o.cell(r, 2) !== '記載OK' || o.cell(r, 79) === true) continue;
+    if (rnd() < 0.97) { o.put(r, 79, true); recorded[o.cell(r, 37)] = true; k++; }
+  }
+  const tok = hub.getSheetByName('設定').getRange(1, 1, hub.getSheetByName('設定').getLastRow(), 2).getValues().find((x) => x[0] === '合言葉（ツール連携）')[1];
+  const res = JSON.parse(G.doPost({ postData: { contents: JSON.stringify({ token: tok, action: 'recordDone' }) } }).getContent());
+  recordFailed += res.failed || 0;
+  return k;
+}
+let recordFailed = 0;
 
 /* ---------------- 回す ---------------- */
 const master = () => { const m = hub.getSheetByName('マスター'); const v = m.getRange(1, 1, m.getLastRow(), m.getLastColumn()).getValues(); const h = v[0]; return v.slice(1).filter((r) => r[0]).map((r) => Object.fromEntries(h.map((k, i) => [k, r[i]]))); };
@@ -192,7 +211,7 @@ for (; tick < MAX_TICKS; tick++) {
   // 10分たつ（途中の続きのトリガーがあれば、それも動かす）
   const due = triggers.filter((t) => t.at && t.at <= vnow + 600000);
   vnow += 600000;
-  ofzaTool(); formTool(); mailTool();
+  ofzaTool(); formTool(); mailTool(); ofzaRecord();
   oneRun('10分ごと');
   for (const t of due) { if (triggers.includes(t)) oneRun('続き'); }
   if (tick % 36 === 0) {
@@ -234,6 +253,12 @@ M.forEach((r) => {
   const t = truth[r['会社名']];
   if (t && t.refusal === 'all' && (fcount[id] || mcount[id] || fcount[id + '#DM'])) errs.push('お断り（メール等も）なのに配った：' + r['会社名']);
 });
+// OFZA に記載していない会社に送っていないか（フォームの G に結果がある行・メールの J 済みの行）
+let sentUnrec = 0;
+for (let r = 2; r <= fs1.getLastRow(); r++) { const v = fs1.cell(r, 7); if (v && v !== '送信待ち' && !recorded[String(fs1.cell(r, 13)).replace(/#DM$/, '')]) sentUnrec++; }
+for (let r = 3; r <= ms.getLastRow(); r++) { if ((ms.cell(r, 10) || ms.cell(r, 12)) && !recorded[ms.cell(r, 19)]) sentUnrec++; }
+if (sentUnrec) errs.push('OFZA に記載していない会社に送った：' + sentUnrec + '件');
+console.log('OFZA に記載できず止めた', recordFailed, '件');
 const dsh = hub.getSheetByName('重複・除外');
 const dupCount = dsh ? dsh.getRange(2, 7, Math.max(dsh.getLastRow() - 1, 1), 1).getValues().filter((v) => /^重複/.test(v[0])).length : 0;
 console.log('重複・除外タブ', dupCount, '件（作った重複', dupPlanned, '件）');

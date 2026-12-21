@@ -48,6 +48,7 @@ assert.strictEqual(G.ensureToolTabs_(G.readCfg_()).length, 2);
 const fs1 = fb.getSheetByName('統合ブック'), ms = mb.getSheetByName('統合ブック');
 const TOKEN = G.readCfg_()['合言葉（ツール連携）'];
 const calls = [];
+let E2E_IDS = [];
 const server = https.createServer({ cert: fs.readFileSync(CERT), key: fs.readFileSync(KEY) }, (req, res) => {
   let body = '';
   req.on('data', (c) => { body += c; });
@@ -144,7 +145,7 @@ const server = https.createServer({ cert: fs.readFileSync(CERT), key: fs.readFil
     await page.fill('#impText', '店舗名\tURL\t電話番号\n美容A\thttps://bya.example.jp/\t03-7777-0001\n美容A（重複）\thttps://bya.example.jp/\t\n');
     await page.click('#btn-import');
     await until(async () => /入れました/.test(await page.textContent('#impMsg')), 15000, '一括で入れる');
-    assert.ok(/ストックに入った行 1件・重複などで入らなかった行 1件/.test(await page.textContent('#impMsg')), await page.textContent('#impMsg'));
+    assert.ok(/未対応に入った行 1件・重複などで入らなかった行 1件/.test(await page.textContent('#impMsg')), await page.textContent('#impMsg'));
     await until(async () => /美容/.test(await page.textContent('#lists')), 15000, 'リストの表');
   });
 
@@ -160,7 +161,7 @@ const server = https.createServer({ cert: fs.readFileSync(CERT), key: fs.readFil
   await test('実行（全ジャンル・3件・OFZA〜送付まで）で、統合ブックが流し、OFZA 照合に指示が届く', async () => {
     const r = await send({ type: 'start', anken: '全ジャンル', list: 'リスト作成ツール', count: 3, mode: 'OFZA〜送付まで（一括）' });
     assert.ok(r.ok, JSON.stringify(r));
-    assert.ok(/リスト「リスト作成ツール」のストックから 3件を送付まで流しました/.test(r.result), r.result);
+    assert.ok(/リスト「リスト作成ツール」の未対応から 3件を送付まで流しました/.test(r.result), r.result);
     const job = await page.evaluate(() => chrome.storage.local.get('mgr_job').then((x) => x.mgr_job));
     assert.strictEqual(job.phase, 'ofza');
     const logs = await page.evaluate(() => chrome.storage.local.get('mgr_log').then((x) => x.mgr_log.map((l) => l.text)));
@@ -184,9 +185,44 @@ const server = https.createServer({ cert: fs.readFileSync(CERT), key: fs.readFil
     assert.strictEqual(job.phase, 'tools', JSON.stringify(job).slice(0, 300));
     let n = 0; for (let r = 2; r <= fs1.getLastRow(); r++) if (/^テスト/.test(fs1.cell(r, 1) || '')) n++;
     assert.strictEqual(n, 3, 'フォーム送信ツールのタブに3社：' + JSON.stringify(G.masterTable_().rows.filter((r) => /^テスト/.test(r.get('会社名'))).map((r) => [r.get('会社名'), r.get('リスト'), r.get('状況'), r.get('送る手段'), r.get('フォーム'), r.get('理由・メモ'), r.get('OFZA確認')])));
-    assert.ok(job.steps[0] && job.steps[0].tool === 'form' && job.steps[0].cmd === 'composeThenSend' && job.steps[0].startedAt, JSON.stringify(job.steps));
+    assert.ok(job.steps[0] && job.steps[0].tool === 'form' && job.steps[0].cmd === 'compose' && job.steps[0].startedAt, JSON.stringify(job.steps));
     const logs = await page.evaluate(() => chrome.storage.local.get('mgr_log').then((x) => x.mgr_log.map((l) => l.text)));
-    assert.ok(logs.some((t) => /フォーム・DM 送信「統合ブック」の本文作成 → 送信を(始めました|始められません)/.test(t)), logs.slice(0, 6).join(' / '));
+    assert.ok(logs.some((t) => /フォーム・DM 送信「統合ブック」の本文作成を(始めました|始められません)/.test(t)), logs.slice(0, 6).join(' / '));
+  });
+
+  await test('本文ができた行だけ OFZA に記載してよい印が付き、送信は待ったまま', async () => {
+    E2E_IDS = [];
+    for (let r = 2; r <= fs1.getLastRow(); r++) if (/^テスト/.test(fs1.cell(r, 1) || '')) { assert.strictEqual(fs1.cell(r, 7), '送信待ち', '記載前は送信待ち'); E2E_IDS.push([r, fs1.cell(r, 13)]); }
+    // フォーム送信ツールが2社の本文を作った
+    E2E_IDS.slice(0, 2).forEach(([r]) => { fs1.put(r, 4, '件名'); fs1.put(r, 5, '本文'); fs1.put(r, 6, true); });
+    await page.evaluate(() => chrome.runtime.sendMessage({ type: 'hubRun' }));
+    const o = hub.getSheetByName('OFZA確認');
+    const bOf = (id) => { for (let r = 2; r <= o.getLastRow(); r++) if (o.cell(r, 37) === id) return [r, o.cell(r, 2)]; return [0, '']; };
+    assert.strictEqual(bOf(E2E_IDS[0][1])[1], '記載OK');
+    assert.strictEqual(bOf(E2E_IDS[1][1])[1], '記載OK');
+    assert.strictEqual(bOf(E2E_IDS[2][1])[1] || '', '', '本文がまだの行には付けない');
+  });
+
+  await test('OFZA の記載が終わったら、記載できた会社だけ送信に回し、記載できなかった会社は要確認で止める', async () => {
+    const o = hub.getSheetByName('OFZA確認');
+    const rowOf = (id) => { for (let r = 2; r <= o.getLastRow(); r++) if (o.cell(r, 37) === id) return r; return 0; };
+    o.put(rowOf(E2E_IDS[0][1]), 79, true); // 1社目は記載できた・2社目は記載できなかった
+    // OFZA 照合ツールの記録が終わった状態（ツールの保存）を作り、管理ツールの手順を「OFZA への記載」にする
+    const op = await ctx.newPage();
+    await op.goto(`chrome-extension://${ID}/ofza/offscreen.html`).catch(() => {});
+    const at = Date.now();
+    await op.evaluate((at) => chrome.storage.local.set({ auto_record: { state: 'done', at, recorded: 1, planned: 2, held: 0 } }), at);
+    await op.close();
+    await page.evaluate((at) => chrome.storage.local.get('mgr_job').then((x) => { const j = x.mgr_job; j.steps = [{ tool: 'ofza', cmd: 'record', sheet: '統合ブック', startedAt: at - 1000, recordAt: at }]; j.i = 0; j.round = 3; return chrome.storage.local.set({ mgr_job: j }); }), at);
+    await page.evaluate(() => chrome.alarms.create('mgr-tick', { when: Date.now() + 10, periodInMinutes: 1 }));
+    await until(() => calls.some((c) => c.action === 'recordDone'), 15000, '統合ブックへの recordDone');
+    await sleep(2500);
+    const byId = (id) => G.masterTable_().rows.find((r) => r.get('管理ID') === id);
+    assert.strictEqual(byId(E2E_IDS[1][1]).get('状況'), '要確認');
+    assert.strictEqual(fs1.cell(E2E_IDS[1][0], 7), '送信待ち', '記載できなかった会社は送らない');
+    assert.strictEqual(fs1.cell(E2E_IDS[0][0], 7) || '', '', '記載できた会社は送信の対象に戻る');
+    const logs = await page.evaluate(() => chrome.storage.local.get('mgr_log').then((x) => x.mgr_log.map((l) => l.text)));
+    assert.ok(logs.some((t) => /OFZA に記載できなかった 1件は送らずに/.test(t)), logs.slice(0, 6).join(' / '));
   });
 
   await test('止めると、フォーム送信ツールにも止める指示が届く', async () => {

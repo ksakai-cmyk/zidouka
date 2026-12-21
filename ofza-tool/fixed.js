@@ -295,7 +295,7 @@ async function runFixedPoll(env) {
 // 対象：BM が「ofza問題なし」で、完了チェックがまだ無く、対象外でない行（行の範囲を指定できる）
 function fixedRecordTargets(s, read, from, to) {
   const views = (read.rows || []).map(r => fixedRowView(s, r));
-  return views.filter(v => v.bm === FIXED_BM.ok && v.company && !fixedIsOut(v) && v.done.toUpperCase() !== 'TRUE' && (!from || v.row >= from) && (!to || v.row <= to));
+  return views.filter(v => v.bm === FIXED_BM.ok && v.company && !fixedIsOut(v) && (!s.fixed_record_gate || v.target.includes('記載OK')) && v.done.toUpperCase() !== 'TRUE' && (!from || v.row >= from) && (!to || v.row <= to));
 }
 function fixedRecordItem(v) {
   return {...fixedItem(v), key: fixedKeyOf(v), view: v};

@@ -142,7 +142,7 @@ let ticking = false;
 async function tick() {
   if (ticking) return;
   ticking = true;
-  try { await tickSync(); await tickJob(); await tickFollowup(); await tickRefill(); }
+  try { await tickSync(); await tickJob(); await tickDrafts(); await tickFollowup(); await tickRefill(); }
   catch (e) { await log('エラー：' + e.message, true); }
   finally { ticking = false; }
 }
@@ -153,6 +153,36 @@ async function hubRun(job) {
     if (/配布/.test(r.result || '')) { if (job) job.dispatched = true; await log('統合ブック：' + r.result); }
     return r;
   } catch (e) { await log('統合ブックを動かせません：' + e.message, true); return null; }
+}
+
+// OFZA への記載が終わったら：記載できた会社だけ送信に回す（統合ブックが止めを外す）。
+// 記載できなかった会社は統合ブックが「要確認」にして送らない。記載が終わらなかったとき（エラー・ほかの処理中）は、何も送らない
+// 一括送信ツールで Gmail の下書きに入れた行を、統合ブックに「下書き」として伝える（伝えられなかった分は次に回す）
+async function tickDrafts() {
+  const r = await tool('mail', 'drafts').catch(() => null);
+  const pending = ((await get('mgr_drafts')) || []).concat(r && r.ok && Array.isArray(r.items) ? r.items : []);
+  if (!pending.length) return;
+  try {
+    const h = await hub({ action: 'drafts', items: pending.slice(0, 2000) });
+    await set({ mgr_drafts: pending.slice(2000) });
+    if (h.marked) await log(`Gmail の下書きに入れた ${h.marked}件を、統合ブックで「下書き」にしました`);
+  } catch (e) { await set({ mgr_drafts: pending.slice(-10000) }); }
+}
+
+async function afterRecord(rec) {
+  if (rec && rec.state === 'done') {
+    const parts = [`記載 ${rec.recorded || 0}件`];
+    if (rec.failed) parts.push(`失敗 ${rec.failed}件`);
+    if (rec.held) parts.push(`電話番号だけ一致で保留 ${rec.held}件`);
+    await log('OFZA への送付の記載が終わりました（' + parts.join('・') + '）');
+    try {
+      const r = await hub({ action: 'recordDone' });
+      if (r.failed) await log(`OFZA に記載できなかった ${r.failed}件は送らずに「要確認」にしました`, true);
+    } catch (e) { await log('統合ブックに記載の結果を伝えられません：' + e.message, true); }
+  } else {
+    await log('OFZA への送付の記載ができませんでした' + (rec && rec.message ? '：' + rec.message : '') + '。記載していない会社には送りません', true);
+  }
+  await hubRun(null);
 }
 
 async function tickJob() {
@@ -195,6 +225,7 @@ async function tickJob() {
     if (!step.startedAt) {
       const r = await tool(step.tool, step.cmd, { sheet: step.sheet });
       step.startedAt = now;
+      if (r && r.at) step.recordAt = r.at;
       if (!r.ok) { await log(`${label}を始められません：${r.error}`, true); step.done = true; job.i++; }
       else await log(`${label}を始めました`);
       await set({ mgr_job: job });
@@ -202,7 +233,8 @@ async function tickJob() {
     }
     const st = await tool(step.tool, 'status');
     if (MGR.stepDone(step, st, now) || now - step.startedAt > STEP_TIMEOUT_MS) {
-      if (!step.noWait) await log(`${label}が終わりました`);
+      if (step.tool === 'ofza' && step.cmd === 'record') await afterRecord(st && st.record);
+      else if (!step.noWait) await log(`${label}が終わりました`);
       step.done = true; job.i++;
       await set({ mgr_job: job });
     }
