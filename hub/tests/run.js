@@ -1,0 +1,326 @@
+// 統合ブックのテスト：node hub/tests/run.js
+// Apps Script をメモリ上でまねた環境（fake-gas.js）で、取込 → OFZA → 振り分け → 配布 → 結果の回収 を通しで動かす
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const assert = require('assert');
+const { FakeBook, makeGlobals, colIndex } = require('./fake-gas');
+
+const CODE = fs.readFileSync(path.join(__dirname, '..', 'Code.gs'), 'utf8');
+let pass = 0, fail = 0;
+function test(name, fn) {
+  try { fn(); pass++; console.log('  ok  ' + name); }
+  catch (e) { fail++; console.log('  NG  ' + name + '\n      ' + (e && e.stack || e).split('\n').slice(0, 4).join('\n      ')); }
+}
+function load(opts) {
+  const g = makeGlobals(opts);
+  vm.createContext(g);
+  vm.runInContext(CODE, g);
+  return g;
+}
+
+/* ------------------------------------------------------------ 純粋な関数 */
+console.log('純粋な関数');
+const G = load();
+
+test('営業お断り：電話だけ', () => {
+  const r = G.classifyRefusal_('お問い合わせ\n営業目的のお電話はご遠慮ください。\n24時間営業です');
+  assert.strictEqual(r.kind, 'phone');
+});
+test('営業お断り：お電話でのご連絡だけ → 電話だけ', () => {
+  assert.strictEqual(G.classifyRefusal_('営業のお電話でのご連絡はお断りしております。').kind, 'phone');
+});
+test('営業お断り：問い合わせ・メールも', () => {
+  assert.strictEqual(G.classifyRefusal_('営業・勧誘目的のお問い合わせはご遠慮ください。').kind, 'all');
+  assert.strictEqual(G.classifyRefusal_('営業電話およびメールでのご連絡はお断りいたします').kind, 'all');
+  assert.strictEqual(G.classifyRefusal_('セールスのご連絡はお断りします').kind, 'all');
+});
+test('営業お断り：営業時間・24時間営業はお断りではない', () => {
+  assert.strictEqual(G.classifyRefusal_('営業時間外のお電話はご遠慮ください').kind, 'none');
+  assert.strictEqual(G.classifyRefusal_('年中無休・24時間営業。駐車場は禁止区域があります').kind, 'none');
+});
+test('Instagram のアカウント', () => {
+  assert.strictEqual(G.igHandle_('https://www.instagram.com/Sakura_Dental/?hl=ja'), 'sakura_dental');
+  assert.strictEqual(G.igHandle_('@abc.def'), 'abc.def');
+  assert.strictEqual(G.igHandle_('https://instagram.com/p/xyz/'), '');
+  assert.strictEqual(G.findInstagram_('<a href="https://instagram.com/p/1">x</a><a href="https://www.instagram.com/shop_a/">i</a><a href=\'https://instagram.com/shop_a\'>i</a><a href="https://www.instagram.com/other/">'), 'https://www.instagram.com/shop_a/');
+});
+const cfg = { '手段の順番': 'フォーム,メール,DM', '営業お断りの文面を確認する': 'はい' };
+const base = { 'OFZA確認': 'ofza問題なし', 'HP': 'https://a.example.jp/', '問い合わせURL': 'https://a.example.jp/contact/', '問い合わせの種類': 'フォーム', 'メールアドレス': 'info@a.example.jp', 'Instagram': 'https://www.instagram.com/a/' };
+test('振り分け：使える手段を順に', () => {
+  const d = G.decideRoute_(Object.assign({}, base), cfg, {});
+  assert.deepStrictEqual(Array.from(d.channels), ['フォーム', 'メール', 'DM']);
+  assert.strictEqual(d.state, '送付中');
+});
+test('振り分け：案件の手段だけ（メールの案件）', () => {
+  const d = G.decideRoute_(Object.assign({ '案件': 'メール案件' }, base), cfg, { 'メール案件': { order: 'メール' } });
+  assert.deepStrictEqual(Array.from(d.channels), ['メール']);
+});
+test('振り分け：案件にメールが無い会社は対象外', () => {
+  const d = G.decideRoute_(Object.assign({ '案件': 'メール案件' }, base, { 'メールアドレス': '' }), cfg, { 'メール案件': { order: 'メール' } });
+  assert.strictEqual(d.state, '対象外（送れる手段なし）');
+});
+test('振り分け：案件タブに無い案件は要確認', () => {
+  assert.strictEqual(G.decideRoute_(Object.assign({ '案件': 'ない案件' }, base), cfg, {}).state, '要確認');
+});
+test('振り分け：OFZA の NG は除外、判定不可は要確認、未確認は待ち', () => {
+  assert.strictEqual(G.decideRoute_(Object.assign({}, base, { 'OFZA確認': '成約済みNG' }), cfg, {}).state, '除外');
+  assert.strictEqual(G.decideRoute_(Object.assign({}, base, { 'OFZA確認': '判定不可NG' }), cfg, {}).state, '要確認');
+  assert.strictEqual(G.decideRoute_(Object.assign({}, base, { 'OFZA確認': '' }), cfg, {}).state, 'OFZA待ち');
+});
+test('振り分け：手動指定は成約済みには効かない・判定不可には効く', () => {
+  assert.strictEqual(G.decideRoute_(Object.assign({}, base, { 'OFZA確認': '成約済みNG', '手動指定': 'メール' }), cfg, {}).state, '除外');
+  const d = G.decideRoute_(Object.assign({}, base, { 'OFZA確認': '判定不可NG', '手動指定': 'メール' }), cfg, {});
+  assert.deepStrictEqual([d.state, Array.from(d.channels)], ['送付中', ['メール']]);
+});
+test('振り分け：営業お断り（メール等も）は除外・電話のみは送る・読めないのは要確認', () => {
+  assert.strictEqual(G.decideRoute_(Object.assign({}, base, { '営業お断り': 'あり（メール等も）' }), cfg, {}).state, '除外');
+  assert.strictEqual(G.decideRoute_(Object.assign({}, base, { '営業お断り': 'あり（電話のみ）' }), cfg, {}).state, '送付中');
+  assert.strictEqual(G.decideRoute_(Object.assign({}, base, { '営業お断り': 'あり（文面を読めず）' }), cfg, {}).state, '要確認（文面）');
+});
+test('振り分け：メールのみ・Instagram の HP はフォームにしない', () => {
+  const d = G.decideRoute_(Object.assign({}, base, { '問い合わせの種類': 'メールのみ', '問い合わせURL': 'mailto:info@a.example.jp' }), cfg, {});
+  assert.deepStrictEqual(Array.from(d.channels), ['メール', 'DM']);
+  const d2 = G.decideRoute_({ 'OFZA確認': 'ofza問題なし', 'HP': 'https://www.instagram.com/a/', 'Instagram': 'https://www.instagram.com/a/' }, cfg, {});
+  assert.deepStrictEqual(Array.from(d2.channels), ['DM']);
+});
+const step = (row, o) => G.nextStep_(row, Object.assign({ onlyIfFailed: true, stopOnBan: true, interval: 0, now: Date.now() }, o || {}));
+test('次の手段：届いたら終わり（送れなかった時だけ次へ）', () => {
+  const r = step({ '送る手段': 'フォーム→メール→DM', 'フォーム': '送信済み', 'メール': '予定', 'DM': '予定' });
+  assert.strictEqual(r.action, 'finish');
+  assert.deepStrictEqual(Array.from(r.cancel), ['メール', 'DM']);
+});
+test('次の手段：フォームなしならメールへ', () => {
+  const r = step({ '送る手段': 'フォーム→メール→DM', 'フォーム': 'フォームなし', 'メール': '予定', 'DM': '予定' });
+  assert.deepStrictEqual([r.action, r.channel], ['send', 'メール']);
+});
+test('次の手段：すべての手段を順に', () => {
+  const r = step({ '送る手段': 'フォーム→メール', 'フォーム': '送信済み', 'メール': '予定' }, { onlyIfFailed: false });
+  assert.deepStrictEqual([r.action, r.channel], ['send', 'メール']);
+});
+test('次の手段：配布済み・処理中は待つ／日数を空ける', () => {
+  assert.strictEqual(step({ '送る手段': 'フォーム→メール', 'フォーム': '処理中', 'メール': '予定' }).action, 'wait');
+  const now = Date.now();
+  assert.strictEqual(step({ '送る手段': 'フォーム→メール', 'フォーム': 'フォームなし', 'フォーム日時': new Date(now - 3600000), 'メール': '予定' }, { interval: 86400000, now }).action, 'wait');
+});
+test('次の手段：営業禁止なら止める', () => {
+  const r = step({ '送る手段': 'フォーム→メール', 'フォーム': '営業禁止', 'メール': '予定' });
+  assert.strictEqual(r.action, 'stop');
+});
+test('止める判断：自分たちの送付記録による送付1月以内NGでは止めない', () => {
+  assert.strictEqual(G.haltReason_({ 'OFZA確認': '送付1月以内NG', 'フォーム': 'フォームなし', 'メール': '予定' }), '');
+  assert.ok(/送付1月以内NG/.test(G.haltReason_({ 'OFZA確認': '送付1月以内NG', 'フォーム': '予定' })));
+  assert.strictEqual(G.haltReason_({ 'OFZA確認': '' }), 'wait');
+});
+
+/* ------------------------------------------------------------ 通しのテスト */
+console.log('通しのテスト（取込 → OFZA → 振り分け → 配布 → 回収）');
+const FORM_ID = 'FORMBOOK_0000000000000000000000000';
+const MAIL_ID = 'MAILBOOK_0000000000000000000000000';
+const E = load({ pages: {
+  'https://e.example.jp/': '<html><head><meta charset="utf-8"></head><body><p>営業目的のお電話はご遠慮ください。</p><a href="https://www.instagram.com/e_shop/">IG</a></body></html>',
+  'https://f.example.jp/': '<html><body><p>営業のご連絡はお断りいたします。</p></body></html>',
+  'https://b.example.jp/': '<html><body><a href="https://instagram.com/b_salon">Instagram</a></body></html>',
+} });
+const hub = E.SpreadsheetApp.getActiveSpreadsheet();
+// フォーム送信ツールのブック（F はチェックボックス、J は数式で、どちらも下の行まで値が入っている）
+const fb = new FakeBook(FORM_ID); E.__books[FORM_ID] = fb;
+const fs1 = fb.insertSheet('送信リスト');
+['会社名', 'HP（トップURL）', '電話番号（管理用）', '件名', '本文', '本文作成済み', 'ステータス', '送信日時', '理由（要手動など）', '本文文字数', '③ジャンル指定（任意）', '問い合わせ先指定URL（任意・Instagram可）'].forEach((h, i) => fs1.put(1, i + 1, h));
+fs1.put(2, 1, '既存の会社'); fs1.put(2, 2, 'https://old.example.jp/'); fs1.put(2, 7, '送信済み');
+for (let r = 2; r <= 300; r++) { if (fs1.cell(r, 6) == null) fs1.put(r, 6, false); fs1.put(r, 10, 0); }
+fs1.put(1, 14, '送付率'); // N1 の集計
+// 一括送信ツールのブック（2行目が見出し、N は数式）
+const mb = new FakeBook(MAIL_ID); E.__books[MAIL_ID] = mb;
+const ms = mb.insertSheet('全ジャンル');
+ms.put(1, 1, '既存施策とは別の施策です｜…');
+['店舗名', '電話番号', 'HP', 'メールアドレス', '問い合わせフォーム', '特集名', '件名', '本文', '送信承認', '下書き', '送信日時', 'エラー内容', '本文パターン', '状況', '追撃件名', '追撃文', '下書き（追撃）', '急ぎ'].forEach((h, i) => ms.put(2, i + 1, h));
+for (let r = 3; r <= 300; r++) { ms.put(r, 14, ''); ms.put(r, 18, false); }
+const ms2 = mb.insertSheet('メール専用案件');
+['店舗名', '電話番号', 'HP', 'メールアドレス', '問い合わせフォーム', '特集名', '件名', '本文', '送信承認', '下書き', '送信日時', 'エラー内容'].forEach((h, i) => ms2.put(2, i + 1, h));
+
+test('初期設定でタブができる', () => {
+  E.setupHub();
+  ['マスター', '取込', 'OFZA確認', '案件', '設定', '実行ログ'].forEach((n) => assert.ok(hub.getSheetByName(n), n));
+  const cfgSh = hub.getSheetByName('設定');
+  const keys = cfgSh.getRange(1, 1, cfgSh.getLastRow(), 2).getValues();
+  const set = (k, v) => { const i = keys.findIndex((r) => r[0] === k); cfgSh.put(i + 1, 2, v); };
+  set('フォーム送信ブックID', 'https://docs.google.com/spreadsheets/d/' + FORM_ID + '/edit');
+  set('メール送信ブックID', MAIL_ID);
+  // 案件タブにメールだけの案件を足す
+  const ak = hub.getSheetByName('案件');
+  ['メール案件', 'メール', '', '', '', 'メール専用案件', ''].forEach((v, i) => ak.put(3, i + 1, v));
+});
+
+function master() {
+  const m = hub.getSheetByName('マスター');
+  const v = m.getRange(1, 1, m.getLastRow(), m.getLastColumn()).getValues();
+  const h = v[0];
+  return v.slice(1).filter((r) => r[0]).map((r) => Object.fromEntries(h.map((k, i) => [k, r[i]])));
+}
+const byName = (n) => master().find((r) => r['会社名'] === n);
+
+test('取込：重複とリストの除外を外して、案件と管理IDを付ける', () => {
+  const im = hub.getSheetByName('取込');
+  im.put(1, 2, '全ジャンル');
+  const rows = [
+    ['クリニック名・会社名', '電話番号', 'メールアドレス', '問い合わせURL', '問い合わせの種類', 'Instagram', 'URL', '営業お断り表記(参考)', '判定'],
+    ['A社', '03-1111-1111', 'info@a.example.jp', 'https://a.example.jp/contact/', 'フォーム', '', 'https://a.example.jp/', '', '一致'],
+    ['B社', '03-2222-2222', 'info@b.example.jp', 'mailto:info@b.example.jp', 'メールのみ', '', 'https://b.example.jp/', '', '一致'],
+    ['C社', '', '', '', '', '', 'https://www.instagram.com/c_cafe/', '', '一致'],
+    ['A社（重複）', '0311111111', '', '', '', '', 'https://a2.example.jp/', '', '一致'],
+    ['E社', '03-5555-5555', '', 'https://e.example.jp/contact/', 'フォーム', '', 'https://e.example.jp/', 'あり', '一致'],
+    ['F社', '03-6666-6666', 'f@f.example.jp', 'https://f.example.jp/contact/', 'フォーム', '', 'https://f.example.jp/', 'あり', '一致'],
+    ['G社', '03-7777-7777', '', '', '', '', 'https://g.example.jp/', '', '除外'],
+    ['H社', '03-8888-8888', 'h@h.example.jp', '', '', '', 'https://h.example.jp/', '', '一致'],
+  ];
+  rows.forEach((r, i) => r.forEach((v, j) => im.put(i + 2, j + 1, v)));
+  const res = E.run_();
+  assert.ok(/取込 6件/.test(res), res);
+  assert.strictEqual(master().length, 6);
+  assert.strictEqual(byName('A社')['案件'], '全ジャンル');
+  assert.ok(/^H\d{6}$/.test(byName('A社')['管理ID']));
+  assert.strictEqual(byName('C社')['Instagram'], 'https://www.instagram.com/c_cafe/');
+  assert.strictEqual(im.getLastRow(), 1, '取込タブは見出しから下が消える（B1 の案件は残る）');
+  assert.strictEqual(byName('A社')['状況'], 'OFZA待ち');
+});
+
+const ofza = hub.getSheetByName('OFZA確認');
+const ofzaRowOf = (id) => { for (let r = 2; r <= ofza.getLastRow(); r++) if (ofza.cell(r, colIndex('AK')) === id) return r; return 0; };
+test('OFZA確認タブに 会社名 H・URL I・電話 C・案件ID AK が入る', () => {
+  const a = byName('A社');
+  const r = ofzaRowOf(a['管理ID']);
+  assert.ok(r);
+  assert.strictEqual(ofza.cell(r, colIndex('H')), 'A社');
+  assert.strictEqual(ofza.cell(r, colIndex('I')), 'https://a.example.jp/');
+  assert.strictEqual(ofza.cell(r, colIndex('C')), '03-1111-1111');
+  assert.strictEqual(ofza.cell(1, colIndex('BM')), 'OFZA確認');
+  assert.strictEqual(ofza.cell(1, colIndex('CA')), 'OFZA記載完了');
+  assert.strictEqual(ofzaRowOf(byName('C社')['管理ID']) > 0, true);
+});
+
+test('OFZA の結果で振り分けて、各ツールのブックに配る', () => {
+  // OFZA ツールが書いたつもり
+  master().forEach((m) => {
+    const r = ofzaRowOf(m['管理ID']);
+    ofza.put(r, colIndex('BM'), m['会社名'] === 'H社' ? '成約済みNG' : 'ofza問題なし');
+    ofza.put(r, colIndex('AH'), new Date());
+    ofza.put(r, colIndex('AF'), '【OFZAツール】判定：…');
+  });
+  const res = E.run_();
+  assert.ok(/配布/.test(res), res);
+  assert.strictEqual(byName('H社')['状況'], '除外');
+  assert.strictEqual(byName('F社')['状況'], '除外');
+  assert.strictEqual(byName('F社')['営業お断り'], 'あり（メール等も）');
+  assert.strictEqual(byName('E社')['営業お断り'], 'あり（電話のみ）');
+  assert.strictEqual(byName('E社')['Instagram'], 'https://www.instagram.com/e_shop/');
+  assert.strictEqual(byName('A社')['送る手段'], 'フォーム→メール');
+  assert.strictEqual(byName('A社')['フォーム'], '配布済み');
+  assert.strictEqual(byName('B社')['送る手段'], 'メール→DM');
+  assert.strictEqual(byName('B社')['メール'], '配布済み');
+  assert.strictEqual(byName('C社')['DM'], '配布済み');
+  // フォーム送信ツールのタブ：既存の行の下（チェックボックス・数式の行ではなく A 列の最後）に足す
+  assert.strictEqual(fs1.cell(3, 1), 'A社');
+  assert.strictEqual(fs1.cell(3, 12), 'https://a.example.jp/contact/');
+  assert.strictEqual(fs1.cell(3, 13), byName('A社')['管理ID']);
+  assert.strictEqual(fs1.cell(3, 6), false, 'F のチェックには触らない');
+  assert.strictEqual(fs1.cell(3, 7) || '', '', 'G のステータスには書かない');
+  assert.strictEqual(fs1.cell(1, 13), '管理ID（統合ブック）');
+  const dmRow = [3, 4, 5, 6].find((r) => String(fs1.cell(r, 13)).endsWith('#DM'));
+  assert.ok(dmRow, 'DM の行がある');
+  assert.strictEqual(fs1.cell(dmRow, 12), 'https://www.instagram.com/c_cafe/');
+  // メールのタブ
+  assert.strictEqual(ms.cell(3, 1), 'B社');
+  assert.strictEqual(ms.cell(3, 4), 'info@b.example.jp');
+  assert.strictEqual(ms.cell(3, 19), byName('B社')['管理ID']);
+  assert.strictEqual(ms.cell(2, 19), '管理ID（統合ブック）');
+});
+
+test('結果を回収して、送れなかった手段だけ次へ回す', () => {
+  const find = (sh, id, col) => { for (let r = 1; r <= sh.getLastRow(); r++) if (sh.cell(r, col) === id) return r; return 0; };
+  const a = byName('A社'), c = byName('C社'), e = byName('E社'), b = byName('B社');
+  fs1.put(find(fs1, a['管理ID'], 13), 7, 'フォームなし');
+  fs1.put(find(fs1, c['管理ID'] + '#DM', 13), 7, '送信済み');
+  fs1.put(find(fs1, c['管理ID'] + '#DM', 13), 8, new Date());
+  fs1.put(find(fs1, e['管理ID'], 13), 7, '送信済み');
+  ms.put(find(ms, b['管理ID'], 19), 10, '済み');
+  ms.put(find(ms, b['管理ID'], 19), 11, new Date());
+  E.run_();
+  assert.strictEqual(byName('A社')['フォーム'], 'フォームなし');
+  assert.strictEqual(byName('A社')['メール'], '配布済み');
+  assert.strictEqual(byName('C社')['状況'], '完了');
+  assert.strictEqual(byName('E社')['状況'], '完了');
+  assert.strictEqual(byName('E社')['DM'], '不要（送付済み）');
+  assert.strictEqual(byName('B社')['状況'], '完了');
+  assert.strictEqual(byName('B社')['DM'], '不要（送付済み）');
+  assert.ok([3, 4, 5].some((r) => ms.cell(r, 1) === 'A社'), 'A社がメールに配られる');
+});
+
+test('案件「メール案件」の行はメール専用の案件シートへ、メールだけで送る', () => {
+  const im = hub.getSheetByName('取込');
+  im.put(1, 2, 'メール案件');
+  [['会社名', 'メールアドレス', 'URL', '問い合わせURL', '問い合わせの種類'], ['M社', 'm@m.example.jp', 'https://m.example.jp/', 'https://m.example.jp/contact/', 'フォーム']]
+    .forEach((r, i) => r.forEach((v, j) => im.put(i + 2, j + 1, v)));
+  E.run_();
+  const m = byName('M社');
+  ofza.put(ofzaRowOf(m['管理ID']), colIndex('BM'), 'ofza問題なし');
+  ofza.put(ofzaRowOf(m['管理ID']), colIndex('AH'), new Date());
+  E.run_();
+  assert.strictEqual(byName('M社')['送る手段'], 'メール');
+  assert.strictEqual(byName('M社')['フォーム'], '—');
+  assert.strictEqual(ms2.cell(3, 1), 'M社');
+});
+
+test('一括停止中は配らない（回収は続ける）', () => {
+  const cfgSh = hub.getSheetByName('設定');
+  const keys = cfgSh.getRange(1, 1, cfgSh.getLastRow(), 1).getValues();
+  cfgSh.put(keys.findIndex((r) => r[0] === '送付を止める（一括停止）') + 1, 2, 'はい');
+  const res = E.run_();
+  assert.ok(/送付を止めています/.test(res), res);
+  cfgSh.put(keys.findIndex((r) => r[0] === '送付を止める（一括停止）') + 1, 2, 'いいえ');
+});
+
+test('OFZA の確認が古い行は、次の手段を配る前に確認し直す', () => {
+  const find = (sh, id, col) => { for (let r = 1; r <= sh.getLastRow(); r++) if (sh.cell(r, col) === id) return r; return 0; };
+  const a = byName('A社');
+  const r = ofzaRowOf(a['管理ID']);
+  // A社のメールはエラーで、次は DM はない → 予定が無いので完了。代わりに新しい行で試す
+  const im = hub.getSheetByName('取込');
+  im.put(1, 2, '全ジャンル');
+  [['会社名', 'URL', 'メールアドレス', '問い合わせの種類'], ['K社', 'https://k.example.jp/', 'k@k.example.jp', '']].forEach((row, i) => row.forEach((v, j) => im.put(i + 2, j + 1, v)));
+  E.run_();
+  const k = byName('K社');
+  const kr = ofzaRowOf(k['管理ID']);
+  ofza.put(kr, colIndex('BM'), 'ofza問題なし');
+  ofza.put(kr, colIndex('AH'), new Date());
+  E.run_();
+  assert.strictEqual(byName('K社')['フォーム'], '配布済み');
+  // フォームなし → メールの番。OFZA の確認を 10 日前にする
+  fs1.put(find(fs1, k['管理ID'], 13), 7, 'フォームなし');
+  ofza.put(kr, colIndex('AH'), new Date(Date.now() - 10 * 86400000));
+  const mrow = hub.getSheetByName('マスター');
+  const hdr = mrow.getRange(1, 1, 1, mrow.getLastColumn()).getValues()[0];
+  const ri = master().findIndex((x) => x['会社名'] === 'K社') + 2;
+  mrow.put(ri, hdr.indexOf('OFZA確認日時') + 1, new Date(Date.now() - 10 * 86400000));
+  E.run_();
+  assert.strictEqual(byName('K社')['メール'], '予定');
+  assert.strictEqual(ofza.cell(kr, colIndex('BM')), '', 'BM を消して照合し直してもらう');
+  // OFZA ツールがもう一度 OK を書いた
+  ofza.put(kr, colIndex('BM'), 'ofza問題なし');
+  ofza.put(kr, colIndex('AH'), new Date());
+  E.run_();
+  assert.strictEqual(byName('K社')['メール'], '配布済み');
+  assert.ok(r > 0);
+});
+
+test('見出しが違うツールのタブには何も書かない', () => {
+  const bad = new FakeBook('BADBOOK_00000000000000000000000000'); E.__books[bad.id] = bad;
+  const sh = bad.insertSheet('送信リスト'); sh.put(1, 1, '名前'); sh.put(1, 2, 'URL');
+  const ctx = { cfg: Object.assign(E.readCfg_(), { 'フォーム送信ブックID': bad.id }), t0: Date.now(), fetches: 0 };
+  assert.strictEqual(E.toolFor_(ctx, 'フォーム', ''), null);
+  assert.strictEqual(sh.getLastRow(), 1);
+});
+
+console.log(`\n${pass} 件 OK / ${fail} 件 NG`);
+process.exit(fail ? 1 : 0);

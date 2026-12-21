@@ -1058,6 +1058,7 @@ var EX = (function () {
     else if (off.dates.length) d.dates = off.dates; // 掲載サイトの日付は掲載日なので、公式サイトの日付で見る
     d.lastDate = d.dates[0] || '';
     d.refusal = d.refusal || off.refusal;
+    if (!d.instagram && off.instagram) d.instagram = off.instagram;
     d.officialChecked = 'OK';
     d.pages += off.pages;
     d.evidence = (d.evidence || []).concat((off.evidence || []).map((x) => '公式: ' + x));
@@ -1120,6 +1121,27 @@ var EX = (function () {
   }
 
   // ---- SNS（Instagram など）のプロフィール
+  // ---- Instagram のプロフィール（v4.6）：サイトのリンクから、その事業者の Instagram アカウントを1つ選ぶ
+  const IG_RESERVED = /^(p|reel|reels|tv|explore|accounts|stories|direct|about|developer|legal|web|static|share|tags|locations|_u|_n)$/i;
+  function igProfile(href) {
+    const m = String(href || '').trim().match(/^(?:https?:)?\/\/(?:www\.|m\.)?(?:instagram\.com|instagr\.am)\/([A-Za-z0-9._]{1,30})\/?(?:[?#].*)?$/i);
+    if (!m || IG_RESERVED.test(m[1]) || /^\.|\.$/.test(m[1])) return '';
+    return `https://www.instagram.com/${m[1].toLowerCase()}/`;
+  }
+  // いちばん多くリンクされているアカウント（同数ならヘッダー・フッターにあるもの → 先に出たもの）
+  function findInstagram(links) {
+    const score = new Map();
+    (links || []).forEach((l, i) => {
+      const u = igProfile(l.href || l.raw);
+      if (!u) return;
+      const s = score.get(u) || { n: 0, edge: 0, first: i };
+      s.n++; if (/ヘッダー|フッター|header|footer/i.test(l.where || '')) s.edge = 1;
+      score.set(u, s);
+    });
+    let best = '', bs = null;
+    for (const [u, s] of score) if (!bs || s.n > bs.n || (s.n === bs.n && (s.edge > bs.edge || (s.edge === bs.edge && s.first < bs.first)))) { best = u; bs = s; }
+    return best;
+  }
   const AGGREGATOR_RE = /(^|\.)(lit\.link|linktr\.ee|linkfly\.to|profu\.link|potofu\.me|bio\.link|lnk\.bio|tap\.bio)$/i;
   async function inspectSNS(site, cfg, dbg) {
     const host = LS.domainKey(site.url);
@@ -1178,7 +1200,7 @@ var EX = (function () {
       employees: null, employeesText: '', capital: null, capitalText: '', founded: null, foundedText: '',
       address: (corpus.match(/〒?\s*\d{3}-\d{4}[^\n]{4,50}|(東京都|北海道|(?:京都|大阪)府|.{2,3}県)[^\s\n]{2,30}/) || [''])[0].slice(0, 120), rep: '',
       lastDate: dates[0] || '', dates, refusal: false,
-      officialUrl: official, source: host.replace(/\.com$/, ''), snsHandle: handle, pages: 1, debug: dbg, textSample: corpus.slice(0, 3000),
+      officialUrl: official, source: host.replace(/\.com$/, ''), snsHandle: handle, instagram: /instagram\.com$/i.test(host) ? igProfile(site.url.replace(/^(https?:\/\/[^/]+\/[^/?#]+).*$/, '$1/')) : '', pages: 1, debug: dbg, textSample: corpus.slice(0, 3000),
     };
   }
   function decodeEntities(s) {
@@ -1435,6 +1457,7 @@ var EX = (function () {
       address: cleanAddress(address), rep: rep.slice(0, 60),
       lastDate: dates[0] || '', dates, updated,
       refusal: REFUSAL.test(allText),
+      instagram: findInstagram(pages.flatMap((p) => p.links)),
       officialUrl: pageMode ? findOfficial(top, LS.lines(cfg.excludes)) : '',
       // 業種の確認用（あとから確認ワードを変えても判定し直せるよう、トップ・会社概要の文字を少しだけ保存）
       textSample: [top.title, top.metaDesc, top.h1, top.text.slice(0, 1500), ...pages.slice(1, 3).map((p) => p.title + ' ' + p.text.slice(0, 500))].join(' ').replace(/\s+/g, ' ').slice(0, 3000),

@@ -1291,6 +1291,7 @@
     { k: '問い合わせURL', sel: true, f: (s, d) => d.contactUrl || '' },
     { k: '問い合わせの種類', sel: true, f: (s, d) => d.contactType || (d.contactUrl ? (d.hasForm ? 'フォーム' : 'ページ') : '') },
     { k: '問い合わせの注意', sel: true, f: (s, d) => [d.contactNote, !d.contactUrl && d.contactStatus && !/確認済み/.test(d.contactStatus) ? d.contactStatus : ''].filter(Boolean).join(' ／ ') },
+    { k: 'Instagram', sel: true, f: (s, d) => d.instagram || '' },
     { k: '所在地', sel: true, f: (s, d) => d.address || '' },
     { k: '代表者', sel: false, f: (s, d) => d.rep || '' },
     { k: 'URL', sel: true, f: (s, d) => d.finalUrl || s.url },
@@ -1320,10 +1321,10 @@
   // 判定・理由は常に最後に出す（貼り付け先の列がずれないように）
   const TAIL = ['判定', '理由', '要確認の理由'];
   // 保存された出力項目に、新しく増えた「おすすめ」の項目を1回だけ足す
-  const OUTCOLS_VER = 3;
+  const OUTCOLS_VER = 4;
   function migrateOutCols() {
     if (!Array.isArray(cfg.outCols) || !cfg.outCols.length || (cfg.outColsVer || 1) >= OUTCOLS_VER) return;
-    const add = ['電話の種類', 'その他のメール（種類）', '問い合わせの注意'];
+    const add = ['電話の種類', 'その他のメール（種類）', '問い合わせの注意', 'Instagram'];
     const out = [];
     for (const k of cfg.outCols) { out.push(k); if (k === '電話番号' && !cfg.outCols.includes('電話の種類')) out.push('電話の種類'); if (k === 'メールアドレス' && !cfg.outCols.includes('その他のメール（種類）')) out.push('その他のメール（種類）'); if (k === '問い合わせの種類' && !cfg.outCols.includes('問い合わせの注意')) out.push('問い合わせの注意'); }
     add.forEach((k) => { if (!out.includes(k)) out.push(k); });
