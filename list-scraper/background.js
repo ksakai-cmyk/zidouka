@@ -227,7 +227,6 @@ function renderPage(url, wait) {
 // ---------- 管理ツール（営業オート管理）からの指示（v4.7） ----------
 // 「案件の不足分を集めて統合ブックへ送る」：保存してある条件で集め、終わったら一致の行をその案件へ送る（処理はツール画面の中で動く）
 const MANAGER_ID = 'efegmjjnimbfnklhkeobcjgjnnhdngje';
-const HUB_TOKEN_DEFAULT = '0fef08a077ff4d76e4f565cd57091c07'; // 統合ブックの合言葉の初期値（統合ブック・営業オート管理と同じ）
 chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
   if (!sender || sender.id !== MANAGER_ID || !msg) return;
   (async () => {
@@ -242,7 +241,8 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
     if (msg.cmd === 'config') {
       if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/.test(String(msg.hubUrl || ''))) return { ok: false, error: '統合ブックの URL が正しくありません' };
       const { lead_config: c = {} } = await chrome.storage.local.get('lead_config');
-      c.hubUrl = String(msg.hubUrl); c.hubToken = String(msg.hubToken || HUB_TOKEN_DEFAULT);
+      if (!msg.hubToken) return { ok: false, error: '合言葉がありません' };
+      c.hubUrl = String(msg.hubUrl); c.hubToken = String(msg.hubToken);
       await chrome.storage.local.set({ lead_config: c });
       return { ok: true };
     }

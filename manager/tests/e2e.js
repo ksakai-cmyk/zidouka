@@ -105,7 +105,7 @@ const server = https.createServer({ cert: fs.readFileSync(CERT), key: fs.readFil
 
   await test('画面で統合ブックの URL・合言葉を保存すると、統合ブックとつながる', async () => {
     await page.fill('#hubUrl', `https://script.google.com/macros/s/HUBTEST/exec`);
-    await page.fill('#hubToken', ''); // 空欄＝組み込みの合言葉
+    await page.fill('#hubToken', TOKEN);
     await page.click('#btn-save');
     await until(async () => /つながりました/.test(await page.textContent('#save-msg')), 15000, '接続の確認');
     await until(async () => /全ジャンル/.test(await page.textContent('#ankens')), 15000, '案件の表');

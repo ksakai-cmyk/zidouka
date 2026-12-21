@@ -1,5 +1,5 @@
 // 営業オート管理 - 裏方：統合ブックと4つのツールに指示を出し、1分ごとに様子を見て次へ進める
-importScripts('core.js');
+importScripts('core.js', 'config.js');
 
 const ALARM = 'mgr-tick';
 const LOG_MAX = 300;
@@ -9,8 +9,9 @@ const OFZA_TIMEOUT_MS = 6 * 3600000;    // OFZA 照合を待つのは6時間ま�
 const STEP_TIMEOUT_MS = 12 * 3600000;   // 1つのツールの手順を待つのは12時間まで
 
 // 統合ブックの合言葉の初期値（統合ブックの設定タブ・リスト作成ツールと同じ）と、ウェブアプリの URL の初期値
-const DEFAULT_TOKEN = '0fef08a077ff4d76e4f565cd57091c07';
-const DEFAULT_HUB_URL = '';
+// config.js に入れておけば、画面で入れなくてよい（リポジトリには空の config.js だけを置き、値は配る zip にだけ入れる）
+const DEFAULT_TOKEN = (self.MGR_CONFIG && self.MGR_CONFIG.hubToken) || '';
+const DEFAULT_HUB_URL = (self.MGR_CONFIG && self.MGR_CONFIG.hubUrl) || '';
 
 const get = async (k) => (await chrome.storage.local.get(k))[k];
 const set = (o) => chrome.storage.local.set(o);

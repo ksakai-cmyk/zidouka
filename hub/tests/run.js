@@ -499,11 +499,11 @@ test('初期設定で、フォーム送信・一括送信のブックに「統�
   assert.strictEqual(E.ensureToolTabs_(cfg).length, 0, '2回目は作らない');
 });
 
-test('合言葉は初期値が組み込み済み（営業オート管理・リスト作成ツールと同じ）', () => {
+test('合言葉は初期設定で作られ、リポジトリには入っていない', () => {
   const tok = tokenOf();
-  assert.ok(/^[0-9a-f]{32}$/.test(tok));
+  assert.ok(/^[0-9a-f]{20,}$/.test(tok));
   const fs = require('fs'), path = require('path');
-  ['manager/background.js', 'list-scraper/background.js'].forEach((f) => assert.ok(fs.readFileSync(path.join(__dirname, '..', '..', f), 'utf8').includes(tok), f));
+  ['manager/background.js', 'manager/config.js', 'list-scraper/background.js', 'hub/Code.gs'].forEach((f) => assert.ok(!/[0-9a-f]{32}/.test(fs.readFileSync(path.join(__dirname, '..', '..', f), 'utf8')), f + ' に合言葉らしい値があります'));
 });
 
 console.log(`\n${pass} 件 OK / ${fail} 件 NG`);
