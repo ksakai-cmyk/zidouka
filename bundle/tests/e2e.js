@@ -241,6 +241,29 @@ const server = https.createServer({ cert: fs.readFileSync(CERT), key: fs.readFil
     await wp.close();
   });
 
+  await test('管理画面の「各ツールの設定」で、4つのツールの設定画面を同じ画面の中に出せる', async () => {
+    await page.reload();
+    assert.strictEqual(await page.isVisible('#settings-card'), true);
+    const perr = [];
+    page.on('pageerror', (e) => perr.push(e.message));
+    for (const [frame, probe] of [['form/options.html', 'form'], ['mail/control.html', 'mail'], ['ofza/app.html#settings', 'ofza']]) {
+      await page.click(`[data-frame="${frame}"]`);
+      await sleep(1200);
+      const f = page.frames().find((x) => x.url().includes('/' + frame.split('#')[0]));
+      assert.ok(f, frame + ' が出ない');
+      assert.strictEqual(await f.evaluate(() => self.__scopeTool), probe);
+      assert.ok((await f.textContent('body')).length > 50, frame + ' が空');
+    }
+    // フォーム送信ツールの設定に保存したものは、フォーム送信ツールの保存に入る
+    await page.click('[data-frame="form/options.html"]');
+    await sleep(1000);
+    const f = page.frames().find((x) => x.url().includes('/form/options.html'));
+    await f.evaluate(() => chrome.storage.local.set({ __fromManager: 1 }));
+    const raw = await bsw.evaluate(() => self.chrome.storage.local.get('form:__fromManager'));
+    assert.strictEqual(raw['form:__fromManager'], 1);
+    assert.deepStrictEqual(perr, []);
+  });
+
   await test('アイコンの小さな画面から各ツールの画面を開ける', async () => {
     const lp = await ctx.newPage();
     await lp.goto(`chrome-extension://${ID}/launcher.html`);

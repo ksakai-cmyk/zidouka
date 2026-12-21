@@ -27,7 +27,9 @@ async function saveSettings() {
 }
 
 async function loadHub() {
-  const r = await send({ type: 'hubStatus' }).catch((e) => ({ ok: false, error: e.message }));
+  // つながるたびに、リスト作成・OFZA 照合のつなぎ先がまだなら入れる（入っていれば何もしない）
+  const r = await send({ type: 'hubStatus', sync: true }).catch((e) => ({ ok: false, error: e.message }));
+  if (r && r.ok && (r.synced || []).length) loadTools();
   if (!r || !r.ok) { $('ankens').innerHTML = `<span class="warn">統合ブックを読めません：${esc(r && r.error)}</span>`; return; }
   const cur = $('anken').value;
   const names = r.ankens.filter((a) => a.name !== '（案件なし）').map((a) => a.name);
@@ -58,10 +60,10 @@ async function loadTools() {
     else {
       const s = t.status;
       st = '<span class="ok">つながっています</span> v' + esc(s.version);
-      if (k === 'ofza') st += `<br>${s.loggedIn ? '' : '<span class="warn">ログアウト中</span> '}${s.running ? '照合中' : '待機中'}${s.fixedMode ? '' : '<br><span class="warn">固定モードがオフ</span>'}`;
-      if (k === 'form') st += `<br>${s.composing ? '本文作成中' : s.sending ? '送信中' : s.dm ? 'DM 中' : '待機中'}（${esc(s.sheet || 'タブ未選択')}）`;
-      if (k === 'mail') st += `<br>${s.open ? '操作画面が開いています' : '操作画面は閉じています'}${s.last ? `・前回 ${esc(s.last.state === 'done' ? '終了' : '実行中')}` : ''}`;
-      if (k === 'list') st += `<br>${s.searching ? '集めています' : s.waiting ? '補充の依頼あり' : '待機中'}${s.hubReady ? '' : '<br><span class="warn">統合ブックの URL・合言葉が未設定</span>'}`;
+      if (k === 'ofza') st += `<br>${s.loggedIn ? '' : '<span class="warn">ログアウト中</span>（下の「各ツールの設定」→ OFZA 照合でログイン） '}${s.running ? '照合中' : '待機中'}${s.fixedMode ? '' : '<br><span class="warn">統合ブックにまだ向いていません</span> <button type="button" data-sync="1">統合ブックにつなぐ</button>'}`;
+      if (k === 'form') st += `<br>${s.composing ? '本文作成中' : s.sending ? '送信中' : s.dm ? 'DM 中' : '待機中'}${s.sheet ? `（${esc(s.sheet)}）` : '<span class="mut">（指示のときに、案件のタブを選んで動きます）</span>'}`;
+      if (k === 'mail') st += `<br>${s.open ? '操作画面が開いています' : '待機中<span class="mut">（指示のときに操作画面を自動で開きます）</span>'}${s.last ? `・前回 ${esc(s.last.state === 'done' ? '終了' : '実行中')}` : ''}`;
+      if (k === 'list') st += `<br>${s.searching ? '集めています' : s.waiting ? '補充の依頼あり' : '待機中'}${s.hubReady ? '' : '<br><span class="warn">統合ブックにまだつながっていません</span> <button type="button" data-sync="1">統合ブックにつなぐ</button>'}`;
     }
     if (t.found && t.found.copies > 1) st += `<br><span class="warn">同じツールが ${t.found.copies} 個入っています（${[t.found].concat(t.found.others).map((x) => 'v' + esc(x.version) + (x.enabled ? '' : '・オフ')).join('、')}）。古い方は chrome://extensions で削除してください</span>`;
     return `<div class="tool"><b>${esc(name.label)}</b><span class="mut">${esc(name.name)}</span><br>${st}</div>`;
@@ -153,6 +155,29 @@ document.addEventListener('DOMContentLoaded', async () => {
     } catch (e) { $('impMsg').textContent = `途中で止まりました（${added.toLocaleString()}件は入っています）：` + e.message; }
     finally { $('btn-import').disabled = false; loadHub(); }
   };
+  $('tools').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-sync]');
+    if (!b) return;
+    b.disabled = true;
+    const r = await send({ type: 'hubStatus', sync: true }).catch((x) => ({ ok: false, error: x.message }));
+    b.textContent = r && r.ok ? ((r.synced || []).join('。') || 'つながっています') : 'つなげません：' + (r && r.error);
+    setTimeout(loadTools, 800);
+  });
+  // 各ツールの設定（1つにまとめた「営業オート」の中だけ：同じ画面の中に各ツールの設定画面を出す）
+  if (location.pathname.startsWith('/manager/')) {
+    $('settings-card').hidden = false;
+    $('settings-tabs').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-frame]');
+      if (!b) return;
+      document.querySelectorAll('#settings-tabs button').forEach((x) => x.classList.toggle('pri', x === b));
+      const f = $('settings-frame');
+      if (b.dataset.frame === 'list') { f.hidden = true; $('settings-list').hidden = false; return; }
+      $('settings-list').hidden = true;
+      f.hidden = false;
+      f.src = '/' + b.dataset.frame;
+    });
+    $('btn-openList').onclick = () => chrome.tabs.create({ url: '/list/app.html' });
+  }
   $('btn-stop').onclick = async () => { await send({ type: 'stop' }); renderJob(); };
   chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && (ch.mgr_job || ch.mgr_log)) renderJob(); });
   renderJob();

@@ -292,3 +292,4 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   return true;
 });
 ensureAlarm();
+tickSync().catch(() => {});

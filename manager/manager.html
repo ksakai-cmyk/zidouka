@@ -90,6 +90,19 @@
     <div class="mut" style="margin-top:6px">どのツールも、このパソコンの Chrome に入っていて、新しい版（管理ツールの窓口つき）になっている必要があります。OFZA はログインしたタブを開いておきます。</div>
   </div>
 
+  <div class="card" id="settings-card" hidden>
+    <h2>各ツールの設定</h2>
+    <div class="mut">ここで、4つのツールの設定をそれぞれの画面を開かずに変えられます（変えた内容は各ツールにそのまま保存されます）。</div>
+    <div id="settings-tabs" class="row" style="margin-top:8px">
+      <button type="button" data-frame="form/options.html">フォーム・DM 送信（担当者・シート連携・送り方）</button>
+      <button type="button" data-frame="mail/control.html">メール送信（シート連携・差出人）</button>
+      <button type="button" data-frame="ofza/app.html#settings">OFZA 照合（ログイン・照合の設定）</button>
+      <button type="button" data-frame="list">リスト作成</button>
+    </div>
+    <div id="settings-list" class="mut" hidden style="margin-top:10px">リスト作成ツールの統合ブックへのつなぎ先は、この画面が自動で入れます（上の「4つのツール」で確かめられます）。検索の条件はリスト作成ツールの画面で決めます。<button type="button" id="btn-openList">リスト作成の画面を開く</button></div>
+    <iframe id="settings-frame" hidden style="width:100%;height:720px;border:1px solid #ddd;border-radius:8px;margin-top:10px;background:#fff"></iframe>
+  </div>
+
   <div class="card">
     <h2>記録</h2>
     <ul id="log"></ul>
