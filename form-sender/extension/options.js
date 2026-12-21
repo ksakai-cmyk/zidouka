@@ -11,6 +11,7 @@ async function load() {
   const { settings } = await chrome.storage.local.get('settings');
   const s = Object.assign({ source: FS_DEFAULTS.source, gasUrl: FS_DEFAULTS.gasUrl, apiKey: FS_DEFAULTS.apiKey, mode: 'auto', intervalSec: 10, speed: 'normal', captchaWaitSec: 20, parallelTabs: 3, platformGapMin: 10, skipCaptcha: false, keywords: DEFAULT_KEYWORDS.join('\n'), profiles: [] }, settings || {});
   $('source').value = s.source;
+  if (self.FS_OLD_GAS && s.gasUrl === self.FS_OLD_GAS) s.gasUrl = FS_DEFAULTS.gasUrl;
   $('gasUrl').value = /^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(s.gasUrl || '') ? s.gasUrl : FS_DEFAULTS.gasUrl;
   $('apiKey').value = s.apiKey || FS_DEFAULTS.apiKey;
   $('mode').value = s.mode;

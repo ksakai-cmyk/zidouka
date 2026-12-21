@@ -46,6 +46,8 @@ async function getSettings() {
   // 空欄のままなら初期設定の値を使う
   // 空欄、または /exec 形式でないURL（スプレッドシートのURLなど）が保存されていたら初期設定の値を使う
   if (!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(st.gasUrl || '')) st.gasUrl = self.FS_DEFAULTS.gasUrl;
+  // 営業オートの中では、前の管理ブックのURLが残っていたら統合専用ブックに切り替える
+  if (self.FS_OLD_GAS && st.gasUrl === self.FS_OLD_GAS) st.gasUrl = self.FS_DEFAULTS.gasUrl;
   if (!st.apiKey) st.apiKey = self.FS_DEFAULTS.apiKey;
   return st;
 }

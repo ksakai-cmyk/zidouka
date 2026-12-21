@@ -27,6 +27,9 @@ function copyDir(src, dst) {
 }
 const read = (p) => fs.readFileSync(p, 'utf8');
 
+// 統合専用のフォーム送信ブックのウェブアプリURL（公開リポジトリには置かず、bundle/local.json か環境変数で渡す）
+const LOCAL = (() => { try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'local.json'), 'utf8')); } catch (e) { return {}; } })();
+const HUB_FORM_GAS = process.env.HUB_FORM_GAS || LOCAL.formGasUrl || '';
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });
 const scope = read(path.join(__dirname, 'scope.js'));
@@ -39,6 +42,11 @@ for (const t of TOOLS) {
   const m = JSON.parse(read(path.join(src, 'manifest.json')));
   manifests[t.key] = m;
   copyDir(src, dst);
+  // 営業オートの中のフォーム送信は、統合専用のフォーム送信ブックにつなぐ（個別のツールは今までのブックのまま）
+  if (t.key === 'form' && HUB_FORM_GAS) {
+    const dp = path.join(dst, 'defaults.js');
+    fs.writeFileSync(dp, read(dp) + `\n// 営業オート：統合専用ブック\nself.FS_OLD_GAS = self.FS_DEFAULTS.gasUrl;\nself.FS_DEFAULTS.gasUrl = ${JSON.stringify(HUB_FORM_GAS)};\n`);
+  }
   (m.permissions || []).forEach((p) => { if (p !== 'management') perms.add(p); });
   (m.host_permissions || []).forEach((h) => hosts.add(h));
   (m.web_accessible_resources || []).forEach((w) => war.push(Object.assign({}, w, { resources: w.resources.map((r) => t.key + '/' + r) })));
@@ -56,7 +64,7 @@ for (const t of TOOLS) {
   const bg = m.background && m.background.service_worker;
   if (bg) {
     const inline = (file, seen) => {
-      const code = read(path.join(src, file));
+      const code = read(path.join(dst, file));
       return code.replace(/^[ \t]*importScripts\(([^)]*)\);?[ \t]*$/mg, (all, args) => {
         const files = args.split(',').map((x) => x.trim().replace(/^['"]|['"]$/g, ''));
         return files.map((f) => {
