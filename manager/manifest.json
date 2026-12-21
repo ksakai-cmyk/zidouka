@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "営業オート管理",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "統合ブック（営業アプローチの振り分け）と、リスト作成・OFZA 照合・フォーム送信・一括送信の4つのツールを、1つの画面から動かします。",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzd5In/w5ZbiLQuKA3OOgFtU0uqtn8KtJF2zlZxWJkThBTWdvuCOoQvOv5vYmnUSgs80TOYIh0aMNJCuyDo5syaktFbIiuY6AlHYBI60hrRUlpQtEKcydcyEEth/jomXK7HZdOnuBhynfG/rMw05jer8X69AjWhKvCFk9ACOVUr0UIe191kP+qj5OzQRVCWhoLo3pyKYBiuPFtKUuPtguv/GmjfJfA7euf+OPYoM/Cuh5WMQhzoLTMC6yxKJ0wo0FECJJX8HGn8ccth5RTZwmiIo+Rq6G3NNBlPHPTGwfC7AuyduliYQxWTXBtOvV3Cr8MCCy0X8/Fzzjwj5r9y4NsQIDAQAB",
   "permissions": ["storage", "alarms", "management", "notifications"],
