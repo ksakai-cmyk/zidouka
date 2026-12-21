@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "リスト全件取得",
-  "version": "4.6.0",
+  "version": "4.7.0",
   "description": "キーワードと条件（用途・従業員数・資本金・設立・更新日）で企業を検索して集めるほか、開いている一覧を全件CSVに保存します。ログイン後の画面でもそのまま使えます。",
   "permissions": [
     "storage",

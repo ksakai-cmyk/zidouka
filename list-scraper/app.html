@@ -392,6 +392,7 @@
         <input type="text" id="filter" placeholder="表の中を絞り込み" style="max-width:220px">
         <button id="btn-copy" type="button" class="pri" title="表に表示している行を、スプレッドシートやExcelにそのまま貼れる形でコピー">表示中の行をコピー</button>
         <button id="btn-cols" type="button">出力する項目を選ぶ</button>
+        <button id="btn-hub" type="button" title="表に表示している行を、統合ブック（営業アプローチの振り分け）のストックへ直接送ります">統合ブックへ送る</button>
         <span class="hint" id="cols-note"></span>
         <button id="btn-fix-export" type="button" title="画面で直した行を、元の読み取り結果・サイトの中身と一緒に書き出します。送ってもらえれば同じ間違いを直します">直した内容を書き出す</button>
         <button id="btn-debug-export" type="button" title="1社ごとに、名前・電話・メール・問い合わせ先の候補と取得元、開いたページのHTTPの状態、判定の理由を書き出します（JSON Lines）">詳細ログを書き出す</button>
@@ -455,6 +456,17 @@
   <div class="actions" style="margin:0 0 8px"><button type="button" data-preset="rec">おすすめ</button><button type="button" data-preset="all">すべて</button><button type="button" data-preset="none">全部外す</button></div>
   <div id="cols-list" style="columns:2;column-gap:20px"></div>
   <label class="chk" style="margin-top:10px"><input type="checkbox" id="copy-header" checked>コピーするときに見出し（項目名）の行も含める</label>
+</div></div>
+
+<div class="modal" id="hub-modal" hidden><div class="mbox" style="max-width:600px"><button class="mclose" id="hub-close">×</button>
+  <h2 style="margin:0 0 6px;font-size:16px">統合ブックへ送る</h2>
+  <div class="hint" style="margin-bottom:10px">表に表示している行（表示の切り替え・絞り込みのまま）を、統合ブックのストックへ送ります。統合ブックの側で、電話番号・ドメイン・Instagram で重複を除きます。</div>
+  <label>統合ブックのウェブアプリURL<input type="text" id="hub-url" placeholder="https://script.google.com/macros/s/…/exec"></label>
+  <label style="margin-top:8px">合言葉（統合ブックの設定タブ「合言葉（ツール連携）」）<input type="password" id="hub-token" autocomplete="off"></label>
+  <div class="actions" style="margin:10px 0"><button type="button" id="hub-load">案件と不足件数を読み込む</button></div>
+  <label>送る案件<select id="hub-anken"></select></label>
+  <div class="hint" id="hub-status" style="margin-top:8px;white-space:pre-wrap"></div>
+  <div class="actions" style="margin-top:12px"><button type="button" class="pri" id="hub-send">表示中の行を送る</button></div>
 </div></div>
 
 <div class="modal" id="start-modal" hidden><div class="mbox" style="max-width:640px"><button class="mclose" id="start-close">×</button><div id="start-body"></div></div></div>

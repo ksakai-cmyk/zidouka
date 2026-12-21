@@ -216,6 +216,7 @@
           setMsg(m); addLog('info', '名前検索', m);
           notify(m, { tabId: appTabId, button: '結果を見る' });
           saveSites();
+          hubAfterRun();
         }
       }
       if (search && search.phase === 'search' && !search.enrich && !crawling) startCrawl(true);
@@ -296,7 +297,8 @@
   // 始める前の共通の確認。false なら始めない
   async function preStart(queries, title) {
     if (await anotherAppOpen()) return false;
-    const go = await confirmStart(queries, title);
+    // 管理ツールからの補充の依頼では、確認画面を出さずに前のデータを残して追加する（統合ブックの側で重複を除く）
+    const go = hubAutoStart ? 'keep' : await confirmStart(queries, title);
     if (go === 'cancel') { setMsg('開始をやめました。'); return false; }
     if (go === 'clear') { await clearData(); addLog('info', '実行', '前のデータを消してから始めます'); }
     else if (sites.length) addLog('warn', '実行', `前のデータ ${sites.length}社 を残したまま追加します`);
@@ -775,7 +777,7 @@
           if (rc.enAuto && (rc.enActivity || rc.enEmail || rc.enAddress || rc.enPhone) && !(search && search.enrich)) {
             addLog('info', '名前検索', 'サイト確認が終わったので、名前で追加検索を自動で始めます');
             startEnrich(true);
-          } else { notify(m, { tabId: appTabId, button: '結果を見る' }); addLog('info', '実行', `[${runId}] 終わりました`); runCfg = null; }
+          } else { notify(m, { tabId: appTabId, button: '結果を見る' }); addLog('info', '実行', `[${runId}] 終わりました`); runCfg = null; hubAfterRun(); }
         }
         render();
       }
@@ -1415,6 +1417,87 @@
     } catch (e) { setMsg('コピーできませんでした。もう一度押すか、CSVを使ってください。', true); }
   }
 
+  // ------------------------------------------------------------ 統合ブックへ送る（v4.7）
+  // 統合ブックが読む項目（出力する項目の選び方とは関係なく、いつもこの項目を送る）
+  const HUB_COLS = ['クリニック名・会社名', '法人名', '種類（判定）', '電話番号', 'メールアドレス', '問い合わせURL', '問い合わせの種類', '問い合わせの注意', 'Instagram', '所在地', 'URL', '営業お断り表記(参考)', '判定', '取得日'];
+  async function hubCall(body) {
+    const url = String(cfg.hubUrl || '').trim();
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/.test(url)) throw new Error('統合ブックのウェブアプリURL（https://script.google.com/macros/s/…/exec）を入れてください');
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ token: cfg.hubToken || '' }, body)), redirect: 'follow' });
+    const j = await r.json().catch(() => null);
+    if (!j) throw new Error(`統合ブックから返事がありません（HTTP ${r.status}）。URL と、ウェブアプリのアクセスが「全員」になっているかを確かめてください`);
+    if (!j.ok) throw new Error(j.error || '失敗しました');
+    return j;
+  }
+  function hubSaveForm() {
+    cfg.hubUrl = $('hub-url').value.trim();
+    cfg.hubToken = $('hub-token').value.trim();
+    cfg.hubAnken = $('hub-anken').value || cfg.hubAnken || '';
+    chrome.storage.local.set({ lead_config: cfg });
+  }
+  async function hubLoad() {
+    hubSaveForm();
+    $('hub-status').textContent = '読み込み中…';
+    try {
+      const j = await hubCall({ action: 'status' });
+      const list = (j.ankens || []).filter((a) => a.name !== '（案件なし）');
+      $('hub-anken').innerHTML = list.map((a) => `<option value="${esc(a.name)}" ${a.name === cfg.hubAnken ? 'selected' : ''}>${esc(a.name)}（ストック ${a.stock.toLocaleString()}／目標 ${a.target.toLocaleString()}・不足 ${a.shortage.toLocaleString()}）</option>`).join('');
+      $('hub-status').textContent = list.length ? '案件を選んで「表示中の行を送る」を押してください。' : '統合ブックの案件タブに案件がありません。';
+      return list;
+    } catch (e) { $('hub-status').textContent = '読み込めませんでした：' + e.message; return []; }
+  }
+  // 表示中の行を送る。返り値 {added, skipped}（管理ツールからの指示でも使う）
+  async function hubSend(anken, rowsIn) {
+    const rows = rowsIn || visibleSites();
+    if (!rows.length) throw new Error('送る行がありません（表示の切り替え・絞り込みを確かめてください）');
+    const cols = HUB_COLS.map((k) => COLS.find((c) => c.k === k)).filter(Boolean);
+    const objs = rows.map(({ s }) => { const v = rowValues(s, cols); const o = {}; cols.forEach((c, i) => { o[c.k] = v[i]; }); return o; });
+    let added = 0, skipped = 0;
+    for (let i = 0; i < objs.length; i += 1000) {
+      const j = await hubCall({ action: 'import', anken, rows: objs.slice(i, i + 1000) });
+      added += j.added || 0; skipped += j.skipped || 0;
+    }
+    return { added, skipped, sent: objs.length };
+  }
+  // 管理ツールから「不足分を集めて統合ブックへ送る」と頼まれたとき（app.html#hubRefill=案件名）
+  let hubAutoStart = false;
+  async function hubAfterRun() {
+    const p = (await chrome.storage.local.get('hub_refill')).hub_refill;
+    if (!p || !p.anken) return;
+    await chrome.storage.local.remove('hub_refill');
+    try {
+      const rows = judgeAll().list.filter((x) => x.j.state === 'ok');
+      const r = await hubSend(p.anken, rows);
+      const m = `統合ブック（案件「${p.anken}」）へ一致の ${r.sent.toLocaleString()}件を送りました。ストックに入った行 ${r.added.toLocaleString()}件・重複など ${r.skipped.toLocaleString()}件`;
+      setMsg(m); addLog('info', '統合ブック', m); notify(m, { tabId: appTabId, button: '結果を見る' });
+      await chrome.storage.local.set({ hub_refill_last: { at: Date.now(), anken: p.anken, ok: true, added: r.added, skipped: r.skipped } });
+    } catch (e) {
+      const m = '統合ブックへ送れませんでした：' + e.message + '（「統合ブックへ送る」から送り直せます）';
+      setMsg(m, true); addLog('warn', '統合ブック', m);
+      await chrome.storage.local.set({ hub_refill_last: { at: Date.now(), anken: p.anken, ok: false, error: e.message } });
+    }
+  }
+  async function hubRefillFromHash() {
+    const m = location.hash.match(/^#hubRefill=(.+)$/);
+    if (!m) return;
+    const anken = decodeURIComponent(m[1]);
+    history.replaceState(null, '', location.pathname);
+    if (isRunning()) { setMsg('実行中のため、補充の依頼は今の実行が終わったあとに送ります。'); await chrome.storage.local.set({ hub_refill: { anken, at: Date.now() } }); return; }
+    if (!cfg.hubUrl || !cfg.hubToken) { setMsg('補充の依頼が来ましたが、統合ブックの URL・合言葉が入っていません。「統合ブックへ送る」で入れてください。', true); return; }
+    await chrome.storage.local.set({ hub_refill: { anken, at: Date.now() } });
+    addLog('info', '統合ブック', `管理ツールから案件「${anken}」の補充を頼まれたので、保存してある条件で集めます`);
+    hubAutoStart = true;
+    try { await startSearch(); } finally { hubAutoStart = false; }
+  }
+
+  async function openHubModal() {
+    $('hub-url').value = cfg.hubUrl || '';
+    $('hub-token').value = cfg.hubToken || '';
+    $('hub-status').textContent = `表示中の行：${visibleSites().length.toLocaleString()}件`;
+    $('hub-modal').hidden = false;
+    if (cfg.hubUrl && cfg.hubToken) await hubLoad();
+  }
+
   function openColsModal() {
     const chosen = outCols().map((c) => c.k);
     $('cols-list').innerHTML = COLS.map((c) => `<label class="chk"><input type="checkbox" value="${esc(c.k)}" ${chosen.includes(c.k) ? 'checked' : ''}>${esc(c.k)}</label>`).join('');
@@ -1477,6 +1560,24 @@
   $('btn-recheck-failed').onclick = recheckFailed;
   $('btn-copy').onclick = copyVisible;
   $('btn-cols').onclick = openColsModal;
+  $('btn-hub').onclick = openHubModal;
+  $('hub-close').onclick = () => { hubSaveForm(); $('hub-modal').hidden = true; };
+  $('hub-load').onclick = hubLoad;
+  $('hub-anken').onchange = hubSaveForm;
+  $('hub-send').onclick = async () => {
+    hubSaveForm();
+    const anken = $('hub-anken').value;
+    if (!anken) { $('hub-status').textContent = '先に「案件と不足件数を読み込む」を押して、案件を選んでください。'; return; }
+    $('hub-send').disabled = true;
+    $('hub-status').textContent = '送っています…';
+    try {
+      const r = await hubSend(anken);
+      $('hub-status').textContent = `${r.sent.toLocaleString()}件を送りました。ストックに入った行 ${r.added.toLocaleString()}件・重複などで入らなかった行 ${r.skipped.toLocaleString()}件`;
+      setMsg(`統合ブック（案件「${anken}」）へ ${r.added.toLocaleString()}件を送りました（重複など ${r.skipped.toLocaleString()}件）。`);
+      await hubLoad();
+    } catch (e) { $('hub-status').textContent = '送れませんでした：' + e.message; }
+    finally { $('hub-send').disabled = false; }
+  };
   $('cols-close').onclick = () => { saveCols(); $('cols-modal').hidden = true; };
   $('cols-modal').addEventListener('change', saveCols);
   $('cols-modal').addEventListener('click', (e) => {
@@ -1640,5 +1741,6 @@
     } else if (sites.length && hasPending()) {
       startCrawl(true);
     }
+    hubRefillFromHash();
   })();
 })();
