@@ -102,7 +102,7 @@ function sheets_(ss) {
 }
 
 var HEADERS = ['会社名', 'HP（トップURL）', '電話番号（管理用）', '件名', '本文', '本文作成済み', 'ステータス', '送信日時', '理由（要手動など）', '本文文字数', '③ジャンル指定（任意）', '問い合わせ先指定URL（任意・Instagram可）'];
-var VALIDATION_LIST = ['処理中', '送信中', '送信済み', '要確認', 'フォームなし', '営業禁止', '要手動', '送信失敗', '重複', 'スキップ', 'DM不可'];
+var VALIDATION_LIST = ['送信待ち', '処理中', '送信中', '送信済み', '要確認', 'フォームなし', '営業禁止', '要手動', '送信失敗', '重複', 'スキップ', 'DM不可'];
 
 // 新しいタブに、送信リストと同じ見出し・チェック列・ステータスの選択肢・書式を入れる
 function setupSheet_(sh) {
@@ -407,7 +407,9 @@ function result_(ss, p) {
 }
 
 // ---------- 本文作成 ----------
-// 対象：会社名(A)とHP(B)があり、本文(E)が空で、ステータス(G)が空の行。本文の有無は J（文字数）で軽く判定する
+// 統合ブック（営業アプローチの振り分け）が「本文作成まで（送付は待つ）」で足した行の G。送信の対象にはならない（isPending_ は空欄だけを見る）
+var HOLD_STATUS = '送信待ち';
+// 対象：会社名(A)とHP(B)があり、本文(E)が空で、ステータス(G)が空か「送信待ち」の行。本文の有無は J（文字数）で軽く判定する
 function composeList_(ss, sheetName, limit, skip) {
   var sh = listSheet_(ss, sheetName);
   limit = Math.max(1, Math.min(200, Number(limit) || DEFAULT_LIMIT));
@@ -422,7 +424,8 @@ function composeList_(ss, sheetName, limit, skip) {
   var rows = [], pending = 0;
   for (var i = 0; i < n; i++) {
     if (!String(ab[i][0]).trim() || !String(ab[i][1]).trim()) continue;
-    if (String(j[i][0]).trim() !== '' || String(g[i][0]).trim() !== '') continue;
+    var gs = String(g[i][0]).trim();
+    if (String(j[i][0]).trim() !== '' || (gs !== '' && gs !== HOLD_STATUS)) continue;   // 「送信待ち」（統合ブックが止めている行）も本文は作る
     pending++;
     if (rows.length >= limit || skipSet[i + 2]) continue;
     rows.push({ row: i + 2, company: String(ab[i][0]).replace(/[\r\n\t]+/g, '').trim(), url: String(ab[i][1]).trim() });

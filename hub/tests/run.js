@@ -183,7 +183,24 @@ test('取込：重複とリストの除外を外して、案件と管理IDを付
   assert.ok(/^H\d{6}$/.test(byName('A社')['管理ID']));
   assert.strictEqual(byName('C社')['Instagram'], 'https://www.instagram.com/c_cafe/');
   assert.strictEqual(im.getLastRow(), 1, '取込タブは見出しから下が消える（B1 の案件は残る）');
+  assert.strictEqual(byName('A社')['状況'], 'ストック');
+  assert.strictEqual(hub.getSheetByName('OFZA確認').getLastRow(), 1, 'ストックのうちは OFZA に回さない');
+});
+
+const dash = hub.getSheetByName('ダッシュボード');
+function release(anken, n, mode) {
+  dash.put(3, 2, anken); dash.put(4, 2, n); dash.put(5, 2, mode || 'OFZA〜送付まで（一括）'); dash.put(6, 2, true);
+  return E.run_();
+}
+test('ダッシュボードで件数を選んで流す（ストックの古い順）', () => {
+  const res = release('すべて', 6);
+  assert.ok(/6件を送付まで流しました/.test(res), res);
   assert.strictEqual(byName('A社')['状況'], 'OFZA待ち');
+  assert.strictEqual(byName('A社')['流し方'], '送付まで');
+  assert.strictEqual(dash.cell(6, 2), false, '印は外れる');
+  const t = dash.getRange(9, 1, 3, 12).getValues();
+  assert.strictEqual(t[0][0], '案件');
+  assert.ok(t.some((r) => r[0] === '全ジャンル' && r[11] === 5000), '不足件数＝目標5000−ストック0');
 });
 
 const ofza = hub.getSheetByName('OFZA確認');
@@ -263,6 +280,8 @@ test('案件「メール案件」の行はメール専用の案件シートへ�
   [['会社名', 'メールアドレス', 'URL', '問い合わせURL', '問い合わせの種類'], ['M社', 'm@m.example.jp', 'https://m.example.jp/', 'https://m.example.jp/contact/', 'フォーム']]
     .forEach((r, i) => r.forEach((v, j) => im.put(i + 2, j + 1, v)));
   E.run_();
+  assert.strictEqual(byName('M社')['状況'], 'ストック');
+  release('メール案件', 10);
   const m = byName('M社');
   ofza.put(ofzaRowOf(m['管理ID']), colIndex('BM'), 'ofza問題なし');
   ofza.put(ofzaRowOf(m['管理ID']), colIndex('AH'), new Date());
@@ -290,6 +309,7 @@ test('OFZA の確認が古い行は、次の手段を配る前に確認し直す
   im.put(1, 2, '全ジャンル');
   [['会社名', 'URL', 'メールアドレス', '問い合わせの種類'], ['K社', 'https://k.example.jp/', 'k@k.example.jp', '']].forEach((row, i) => row.forEach((v, j) => im.put(i + 2, j + 1, v)));
   E.run_();
+  release('全ジャンル', 1);
   const k = byName('K社');
   const kr = ofzaRowOf(k['管理ID']);
   ofza.put(kr, colIndex('BM'), 'ofza問題なし');
@@ -312,6 +332,72 @@ test('OFZA の確認が古い行は、次の手段を配る前に確認し直す
   E.run_();
   assert.strictEqual(byName('K社')['メール'], '配布済み');
   assert.ok(r > 0);
+});
+
+test('送付まで流したメールの行には I「承認」が入る', () => {
+  assert.strictEqual(ms2.cell(3, 9), '承認');
+});
+
+test('空き時間に OFZA と本文作成まで済ませ、あとで準備済みを送付する', () => {
+  const find = (sh, id, col) => { for (let r = 1; r <= sh.getLastRow(); r++) if (sh.cell(r, col) === id) return r; return 0; };
+  const im = hub.getSheetByName('取込');
+  im.put(1, 2, '全ジャンル');
+  [['会社名', 'URL', '問い合わせURL', '問い合わせの種類', 'メールアドレス'],
+    ['P1社', 'https://p1.example.jp/', 'https://p1.example.jp/contact/', 'フォーム', ''],
+    ['P2社', 'https://p2.example.jp/', 'https://p2.example.jp/contact/', 'フォーム', ''],
+    ['P3社', 'https://p3.example.jp/', '', 'メールのみ', 'p3@p3.example.jp']].forEach((row, i) => row.forEach((v, j) => im.put(i + 2, j + 1, v)));
+  E.run_();
+  release('全ジャンル', 3, 'OFZA〜本文作成まで（送付は待つ）');
+  ['P1社', 'P2社', 'P3社'].forEach((n) => { const r = ofzaRowOf(byName(n)['管理ID']); ofza.put(r, colIndex('BM'), 'ofza問題なし'); ofza.put(r, colIndex('AH'), new Date()); });
+  E.run_();
+  const p1 = byName('P1社'), p2 = byName('P2社'), p3 = byName('P3社');
+  const r1 = find(fs1, p1['管理ID'], 13), r2 = find(fs1, p2['管理ID'], 13), r3 = find(ms, p3['管理ID'], 19);
+  assert.strictEqual(fs1.cell(r1, 7), '送信待ち', 'フォームの行は G＝送信待ち（送信の対象にならない）');
+  assert.strictEqual(ms.cell(r3, 9) || '', '', 'メールの行は承認なし');
+  // フォーム送信ツールが P1 の本文を作った（F にチェック）、一括送信ツールが P3 の本文を作った
+  fs1.put(r1, 4, '件名'); fs1.put(r1, 5, '本文'); fs1.put(r1, 6, true);
+  ms.put(r3, 8, '本文');
+  E.run_();
+  assert.strictEqual(byName('P1社')['フォーム'], '送信待ち（本文あり）');
+  assert.strictEqual(byName('P2社')['フォーム'], '送信待ち');
+  assert.strictEqual(byName('P3社')['メール'], '送信待ち（本文あり）');
+  const t = dash.getRange(10, 1, 3, 12).getValues().find((r) => r[0] === '全ジャンル');
+  assert.strictEqual(t[4], 2, '準備済み 2件');
+  // 準備済みを送付（10件指定でも、本文ができている2件だけ）
+  const res = release('全ジャンル', 10, '準備済みを送付');
+  assert.ok(/準備済みから 2件/.test(res), res);
+  assert.strictEqual(fs1.cell(r1, 7), '', 'G を空にして送信の対象に戻す');
+  assert.strictEqual(fs1.cell(r2, 7), '送信待ち', '本文がまだの行はそのまま');
+  assert.strictEqual(ms.cell(r3, 9), '承認');
+  assert.strictEqual(byName('P1社')['流し方'], '送付まで');
+  assert.strictEqual(byName('P1社')['フォーム'], '送付待ち');
+});
+
+test('マスターに直接入れた行にも重複チェックをして管理ID を付ける', () => {
+  const m = hub.getSheetByName('マスター');
+  const hdr = m.getRange(1, 1, 1, m.getLastColumn()).getValues()[0];
+  const r = m.getLastRow() + 1;
+  m.put(r, hdr.indexOf('会社名') + 1, 'Z社'); m.put(r, hdr.indexOf('HP') + 1, 'https://z.example.jp/');
+  m.put(r + 1, hdr.indexOf('会社名') + 1, 'A社のコピー'); m.put(r + 1, hdr.indexOf('電話番号') + 1, '03-1111-1111');
+  E.run_();
+  assert.strictEqual(byName('Z社')['状況'], 'ストック');
+  assert.strictEqual(byName('A社のコピー')['状況'], '重複');
+});
+
+test('リスト作成ツールからの直接送信（合言葉・重複・不足件数）', () => {
+  const cfgSh = hub.getSheetByName('設定');
+  const keys = cfgSh.getRange(1, 1, cfgSh.getLastRow(), 2).getValues();
+  const token = keys.find((r) => r[0] === '合言葉（ツール連携）')[1];
+  assert.ok(token && token.length >= 20);
+  const post = (o) => JSON.parse(E.doPost({ postData: { contents: JSON.stringify(o) } }).getContent());
+  assert.strictEqual(post({ token: 'x', action: 'status' }).ok, false);
+  const r = post({ token, action: 'import', anken: '全ジャンル', rows: [{ 'クリニック名・会社名': 'API社', 'URL': 'https://api.example.jp/', '電話番号': '03-9999-0000' }, { 'クリニック名・会社名': 'A社2', '電話番号': '03-1111-1111' }] });
+  assert.deepStrictEqual([r.ok, r.added, r.skipped], [true, 1, 1]);
+  const st = JSON.parse(E.doGet({ parameter: { token, action: 'status' } }).getContent());
+  const z = st.ankens.find((a) => a.name === '全ジャンル');
+  assert.strictEqual(z.shortage, 5000 - z.stock);
+  assert.ok(z.stock >= 1);
+  assert.strictEqual(post({ token, action: 'import', anken: 'ない案件', rows: [{ '会社名': 'X' }] }).ok, false);
 });
 
 test('見出しが違うツールのタブには何も書かない', () => {
