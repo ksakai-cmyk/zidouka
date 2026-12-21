@@ -1730,6 +1730,10 @@
     buildAreaUI();
     const got = await chrome.storage.local.get(['lead_config', 'lead_sites', 'lead_search']);
     cfg = migrateCfg({ ...DEFAULT_CFG, ...(got.lead_config || {}) });
+    // zip に組み込まれた統合ブックのつなぎ先（未設定のときだけ使う）
+    const H = self.LS_HUB || {};
+    if (!cfg.hubUrl && H.hubUrl) cfg.hubUrl = H.hubUrl;
+    if (!cfg.hubToken && H.hubToken) cfg.hubToken = H.hubToken;
     logs = (await chrome.storage.local.get('lead_log')).lead_log || [];
     setDebug(!!cfg.debug);
     setSites(got.lead_sites);

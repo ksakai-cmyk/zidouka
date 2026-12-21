@@ -116,9 +116,9 @@ async function startJob({ anken, list, count, mode, order }) {
   await log(`統合ブック：${r.result}`);
   // 1件も流れなかったら、ツールは動かさない（「終わりました」と出て何もしていない、を防ぐ）
   if (r.released === 0) return { ok: false, error: '流せる会社が 0件でした：' + r.result };
-  const job = { anken, list: list && list !== 'すべて' ? list : '', count, mode, kind, sheets: r.sheets || {}, startedAt: Date.now(), round: 0, dispatched: false,
+  const job = { anken, list: list && list !== 'すべて' ? list : '', count, mode, kind, sheets: r.sheets || {}, noCompose: r.compose === '人に頼む', startedAt: Date.now(), round: 0, dispatched: false,
     phase: kind === 'all' || kind === 'prep' ? 'ofza' : 'tools', steps: [], i: 0, ofzaSince: Date.now() };
-  if (job.phase === 'tools') job.steps = MGR.buildSteps(kind, job.sheets);
+  if (job.phase === 'tools') job.steps = MGR.buildSteps(kind, job.sheets, { noCompose: job.noCompose });
   await set({ mgr_job: job, mgr_watch: null });
   if (job.phase === 'ofza') {
     const o = await tool('ofza', 'runNow');
@@ -241,7 +241,7 @@ async function tickJob() {
     if (waiting > 0) await log(`OFZA 照合が ${waiting}件残ったまま6時間たちました。照合が終わった分だけ先へ進めます`, true);
     else await log('OFZA 照合が終わりました。振り分けて各ツールに配ります');
     await hubRun(job);
-    job.phase = 'tools'; job.steps = MGR.buildSteps(job.kind, job.sheets); job.i = 0; job.dispatched = false;
+    job.phase = 'tools'; job.steps = MGR.buildSteps(job.kind, job.sheets, { noCompose: job.noCompose }); job.i = 0; job.dispatched = false;
     await set({ mgr_job: job });
   }
   if (job.phase === 'tools') {
@@ -250,7 +250,7 @@ async function tickJob() {
     if (!step) {
       // 送れなかった会社が次の手段（メール・DM）に回ったら、もう一巡する（最大3巡）
       if (!['prep', 'followup', 'record'].includes(job.kind) && job.dispatched && job.round < 3) {
-        job.round++; job.dispatched = false; job.steps = MGR.buildSteps('all', job.sheets); job.i = 0;
+        job.round++; job.dispatched = false; job.steps = MGR.buildSteps('all', job.sheets, { noCompose: job.noCompose }); job.i = 0;
         await log(`次の手段に回った会社があるので、もう一巡します（${job.round}巡目）`);
         await set({ mgr_job: job });
         return;

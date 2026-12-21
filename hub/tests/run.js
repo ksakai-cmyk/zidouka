@@ -285,6 +285,22 @@ test('OFZA の結果で振り分けて、各ツールのブックに配る', () 
   assert.strictEqual(ms.cell(2, 19), '管理ID（統合ブック）');
 });
 
+test('本文を人に頼むとき：確認のみの行に「本文の担当」「本文の期限」が入り、AIのときは入らない', () => {
+  const hs = () => { const o = {}; for (let c = 1; c <= fs1.getLastColumn(); c++) o[fs1.cell(1, c)] = c; return o; };
+  assert.ok(!hs()['本文の担当'], 'AI のときは列を作らない');
+  cfgSet('本文の作り方', '人に頼む'); cfgSet('本文の担当', '山田');
+  E.run_();
+  const h = hs();
+  assert.ok(h['本文の担当'] && h['本文の期限'], '列ができる');
+  assert.strictEqual(fs1.cell(3, h['本文の担当']), '山田');
+  assert.strictEqual(Object.prototype.toString.call(fs1.cell(3, h['本文の期限'])), '[object Date]', '期限が日付で入る');
+  const st = E.doPost({ postData: { contents: JSON.stringify({ token: tokenOf(), action: 'status' }) } });
+  const j = JSON.parse(st.getContent ? st.getContent() : st.content);
+  assert.strictEqual(j.compose, '人に頼む');
+  assert.ok(j.assign.open >= 1, JSON.stringify(j.assign));
+  cfgSet('本文の作り方', 'AI（ツールで作る）'); cfgSet('本文の担当', '');
+});
+
 test('結果を回収して、送れなかった手段だけ次へ回す', () => {
   const find = (sh, id, col) => { for (let r = 1; r <= sh.getLastRow(); r++) if (sh.cell(r, col) === id) return r; return 0; };
   const a = byName('A社'), c = byName('C社'), e = byName('E社'), b = byName('B社');

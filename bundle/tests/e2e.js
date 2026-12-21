@@ -166,9 +166,9 @@ const server = https.createServer({ cert: fs.readFileSync(CERT), key: fs.readFil
   });
 
   await test('実行（全ジャンル・3件・OFZA〜送付まで）で、統合ブックが流し、OFZA 照合に指示が届く', async () => {
-    const r = await send({ type: 'start', anken: '全ジャンル', list: 'リスト作成ツール', count: 3, mode: 'OFZA〜送付まで（一括）' });
+    const r = await send({ type: 'start', anken: '全ジャンル', list: 'スクレイピング', count: 3, mode: 'OFZA〜送付まで（一括）' });
     assert.ok(r.ok, JSON.stringify(r));
-    assert.ok(/リスト「リスト作成ツール」の未対応から 3件を送付まで流しました/.test(r.result), r.result);
+    assert.ok(/リスト「スクレイピング」の未対応から 3件を送付まで流しました/.test(r.result), r.result);
     const job = await page.evaluate(() => chrome.storage.local.get('mgr_job').then((x) => x.mgr_job));
     assert.strictEqual(job.phase, 'ofza');
     const logs = await page.evaluate(() => chrome.storage.local.get('mgr_log').then((x) => x.mgr_log.map((l) => l.text)));

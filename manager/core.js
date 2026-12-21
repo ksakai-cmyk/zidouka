@@ -98,11 +98,13 @@ var MGR = (function () {
   // 各ツールにやってもらう順番
   // all ＝ 本文作成 → OFZA に記載 → 記載できた会社だけ送信、prep ＝ 本文作成だけ、send ＝ OFZA に記載 → 送信（本文はできている）
   // 統合ブックは、OFZA に記載するまで各ツールの行を「送信待ち」（フォーム G）・承認なし（メール I）で止めている
-  function buildSteps(kind, sheets) {
+  function buildSteps(kind, sheets, opts) {
     sheets = sheets || {};
+    opts = opts || {};
     const uniq = (a) => [...new Set((a || []).filter(Boolean))];
     const steps = [];
-    if (kind === 'all' || kind === 'prep') {
+    // 本文を人に頼む案件では、ツールに本文を作らせない（担当が書いて F列にチェックしたものだけ記載・送付へ進む）
+    if ((kind === 'all' || kind === 'prep') && !opts.noCompose) {
       uniq(sheets.form).forEach((sheet) => steps.push({ tool: 'form', cmd: 'compose', sheet }));
       uniq(sheets.mail).forEach((sheet) => steps.push({ tool: 'mail', cmd: 'compose', sheet }));
     }

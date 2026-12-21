@@ -1,5 +1,5 @@
 // リスト全件取得 - background service worker
-importScripts('lib.js', 'lock.js');
+importScripts('lib.js', 'lock.js', 'hub-config.js');
 
 const keyOf = (id) => `tab_${id}`;
 const APP_URL = chrome.runtime.getURL('app.html');
@@ -235,7 +235,7 @@ chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
       const s = got.lead_search;
       const c = got.lead_config || {};
       return { ok: true, tool: 'list', version: chrome.runtime.getManifest().version, searching: !!(s && /^search/.test(s.phase || '') && s.phase !== 'searchDone'),
-        waiting: got.hub_refill || got.hub_refill_req || null, last: got.hub_refill_last || null, hubReady: !!(c.hubUrl && c.hubToken), keywords: String(c.keywords || '').split('\n').filter(Boolean).slice(0, 5) };
+        waiting: got.hub_refill || got.hub_refill_req || null, last: got.hub_refill_last || null, hubReady: !!((c.hubUrl || (self.LS_HUB || {}).hubUrl) && (c.hubToken || (self.LS_HUB || {}).hubToken)), keywords: String(c.keywords || '').split('\n').filter(Boolean).slice(0, 5) };
     }
     // 営業オート管理から、統合ブックのつなぎ先（URL・合言葉）を受け取る
     if (msg.cmd === 'config') {

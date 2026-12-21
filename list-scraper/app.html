@@ -465,13 +465,14 @@
   <label style="margin-top:8px">合言葉（統合ブックの設定タブ「合言葉（ツール連携）」）<input type="password" id="hub-token" autocomplete="off"></label>
   <div class="actions" style="margin:10px 0"><button type="button" id="hub-load">案件と不足件数を読み込む</button></div>
   <label>送る案件<select id="hub-anken"></select></label>
-  <label style="margin-top:8px">入れるリスト（統合ブックの「リスト：名前」のタブ。無い名前を入れると新しく作ります）<input type="text" id="hub-list" list="hub-lists" placeholder="例：美容 2025冬（空ならリスト作成ツール）"><datalist id="hub-lists"></datalist></label>
+  <label style="margin-top:8px">入れるリスト（統合ブックの「リスト：名前」のタブ。無い名前を入れると新しく作ります）<input type="text" id="hub-list" list="hub-lists" placeholder="例：美容 2025冬（空なら「スクレイピング」）"><datalist id="hub-lists"></datalist></label>
   <div class="hint" id="hub-status" style="margin-top:8px;white-space:pre-wrap"></div>
   <div class="actions" style="margin-top:12px"><button type="button" class="pri" id="hub-send">表示中の行を送る</button></div>
 </div></div>
 
 <div class="modal" id="start-modal" hidden><div class="mbox" style="max-width:640px"><button class="mclose" id="start-close">×</button><div id="start-body"></div></div></div>
 <div class="modal" id="modal" hidden><div class="mbox"><button class="mclose" id="modal-close">×</button><div id="modal-body"></div></div></div>
+<script src="hub-config.js"></script>
 <script src="lock.js"></script>
 <script src="lib.js"></script>
 <script src="areas.js"></script>

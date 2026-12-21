@@ -43,6 +43,12 @@ for (const t of TOOLS) {
   manifests[t.key] = m;
   copyDir(src, dst);
   // 営業オートの中のフォーム送信は、統合専用のフォーム送信ブックにつなぐ（個別のツールは今までのブックのまま）
+  // 統合ブックのつなぎ先（bundle/local.json に hubUrl・hubToken があれば組み込む）
+  if (LOCAL.hubUrl && LOCAL.hubToken) {
+    const cfg = { hubUrl: LOCAL.hubUrl, hubToken: LOCAL.hubToken };
+    if (t.key === 'manager') fs.writeFileSync(path.join(dst, 'config.js'), `// 統合ブックのつなぎ先（配る zip にだけ入れています）\nself.MGR_CONFIG = ${JSON.stringify(cfg)};\n`);
+    if (t.key === 'list') fs.writeFileSync(path.join(dst, 'hub-config.js'), `// 統合ブックのつなぎ先（配る zip にだけ入れています）\nself.LS_HUB = ${JSON.stringify(cfg)};\n`);
+  }
   if (t.key === 'form' && HUB_FORM_GAS) {
     const dp = path.join(dst, 'defaults.js');
     fs.writeFileSync(dp, read(dp) + `\n// 営業オート：統合専用ブック\nself.FS_OLD_GAS = self.FS_DEFAULTS.gasUrl;\nself.FS_DEFAULTS.gasUrl = ${JSON.stringify(HUB_FORM_GAS)};\n`);

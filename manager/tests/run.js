@@ -15,6 +15,10 @@ t('準備まで：本文作成だけ、DM なし', () => {
   const s = MGR.buildSteps('prep', sheets);
   assert.deepStrictEqual(s.map((x) => x.cmd), ['compose', 'compose']);
 });
+t('本文を人に頼む案件：ツールに本文を作らせない（一括は記載→送付、本文作成までは何もしない）', () => {
+  assert.deepStrictEqual(MGR.buildSteps('all', sheets, { noCompose: true }).map((x) => x.cmd), ['record', 'send', 'send', 'dm']);
+  assert.deepStrictEqual(MGR.buildSteps('prep', sheets, { noCompose: true }), []);
+});
 t('準備済みを送付：送信だけ', () => {
   assert.deepStrictEqual(MGR.buildSteps('send', sheets).map((x) => x.cmd), ['record', 'send', 'send', 'dm']);
 });
