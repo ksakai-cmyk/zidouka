@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>リスト全件取得 - 条件検索</title>
+<link rel="icon" href="icons/icon32.png">
+<style>
+  :root{--bg:#f5f7fb;--card:#fff;--line:#e3e7ee;--ink:#1f2937;--sub:#6b7280;--pri:#2563eb;--pri2:#1e3a8a;--ok:#15803d;--ng:#b91c1c;--warn:#b45309}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.55 system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif}
+  header{display:flex;align-items:center;gap:12px;padding:12px 20px;background:var(--pri2);color:#fff}
+  header h1{font-size:16px;margin:0}
+  header .sub{opacity:.8;font-size:12px}
+  header .sp{flex:1}
+  header button{background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.3);color:#fff}
+  .wrap{display:grid;grid-template-columns:400px minmax(0,1fr);gap:16px;padding:16px 20px;align-items:start}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px}
+  .card h2{font-size:13px;margin:0 0 10px;color:var(--pri2);display:flex;align-items:center;gap:8px}
+  .card h2 .num{background:var(--pri2);color:#fff;border-radius:50%;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;font-size:11px}
+  label{display:block}
+  .f{margin:8px 0}
+  .f > .lb{font-size:12px;color:var(--sub);margin-bottom:3px;display:block}
+  input[type=text],input[type=number],input[type=password],input[type=date],textarea,select{width:100%;border:1px solid #cfd6e0;border-radius:7px;padding:6px 8px;font:inherit;background:#fff;color:var(--ink)}
+  textarea{resize:vertical;min-height:58px}
+  input[type=number]{width:96px}
+  .inl{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .chk{display:flex;align-items:center;gap:6px;margin:5px 0}
+  .seg{display:flex;border:1px solid #cfd6e0;border-radius:8px;overflow:hidden}
+  .seg label{flex:1;text-align:center;padding:7px 4px;cursor:pointer;border-right:1px solid #cfd6e0;font-weight:600}
+  .seg label:last-child{border-right:0}
+  .seg input{display:none}
+  .seg label:has(input:checked){background:var(--pri);color:#fff}
+  .hint{font-size:11.5px;color:var(--sub);margin-top:3px}
+  button{border:1px solid #cbd5e1;background:#f8fafc;color:var(--ink);border-radius:8px;padding:6px 12px;font:inherit;cursor:pointer}
+  button:hover{filter:brightness(.97)}
+  button.pri{background:var(--pri);border-color:var(--pri);color:#fff;font-weight:600}
+  button.big{padding:10px 16px;font-size:14px}
+  button.stop{background:#dc2626;border-color:#dc2626;color:#fff}
+  button:disabled{opacity:.45;cursor:default}
+  .prefs{display:grid;grid-template-columns:repeat(4,1fr);gap:2px 6px;max-height:170px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-top:6px}
+  .prefs label{display:flex;gap:4px;align-items:center;font-size:12px}
+  .regions{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+  .regions button{padding:2px 8px;font-size:11.5px}
+  .qprev{background:#f1f5f9;border-radius:8px;padding:8px 10px;font-size:12px;margin-top:8px}
+  .qprev code{display:block;color:#334155;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .stats{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
+  .stat{background:#f8fafc;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+  .stat .v{font-size:22px;font-weight:700;color:var(--pri2)}
+  .stat .l{font-size:11.5px;color:var(--sub)}
+  .stat.ok .v{color:var(--ok)}
+  .bar{height:6px;background:#e5e7eb;border-radius:3px;overflow:hidden;margin:10px 0 6px}
+  .bar > div{height:100%;background:var(--pri);width:0;transition:width .3s}
+  .progrow{display:flex;align-items:center;gap:10px;margin:10px 0 4px}
+  .progrow .bar{flex:1;margin:0;height:10px;border-radius:5px}
+  .progrow .bar > div{background:linear-gradient(90deg,#2563eb,#3b82f6)}
+  .pct{font-size:20px;font-weight:700;color:var(--pri2);min-width:64px;text-align:right}
+  .eta{font-size:14px;font-weight:600;color:#1f2937}
+  .eta .sub{font-weight:400;color:var(--sub);font-size:12.5px}
+  .etasub{font-size:12px;color:var(--sub);margin:2px 0 6px}
+  .msg{font-size:12.5px;color:#334155;min-height:20px}
+  .msg.warn{color:var(--warn);font-weight:600}
+  .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  .tblwrap{overflow:auto;max-height:calc(100vh - 330px);border:1px solid var(--line);border-radius:10px;background:#fff}
+  table{border-collapse:collapse;width:100%;font-size:12px}
+  th,td{padding:6px 8px;border-bottom:1px solid #eef0f4;text-align:left;vertical-align:top;white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis}
+  th{position:sticky;top:0;background:#f8fafc;z-index:1;font-weight:600;color:#374151}
+  td a{color:var(--pri);text-decoration:none}
+  .tag{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;font-weight:700}
+  .tag.ok{background:#dcfce7;color:var(--ok)}.tag.ng{background:#fee2e2;color:var(--ng)}.tag.wait{background:#eef2ff;color:#4338ca}.tag.rev{background:#fef3c7;color:#92400e}
+  .issue-bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 2px;font-size:12px}
+  .issue-bar button{padding:2px 9px;font-size:12px;border-radius:12px}
+  .issue-bar button.on{background:#92400e;color:#fff;border-color:#92400e}
+  .conf-l{color:#b45309;font-weight:700}.conf-h{color:var(--ok)}
+  .fixform{display:grid;grid-template-columns:110px 1fr;gap:6px 10px;align-items:center;margin:6px 0}
+  .fixform input,.fixform select{font-size:13px}
+  .why{color:var(--sub);white-space:normal;min-width:140px}
+  .tools{display:flex;gap:10px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
+  .tools .sp{flex:1}
+  details summary{cursor:pointer;color:var(--pri2);font-size:12px;margin-top:4px}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .grp{border:1px solid var(--line);border-radius:10px;padding:4px 12px 8px;margin:10px 0}
+  .grp-h{font-size:12px;font-weight:700;color:var(--pri2);margin:6px 0 2px}
+  .set{padding:7px 0;border-bottom:1px dashed #eef0f4}
+  .set:last-child{border-bottom:0}
+  .set-l{font-size:12.5px;font-weight:600;color:#1f2937}
+  .set-v{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:4px 0 2px;font-size:12.5px}
+  .set-v input[type=number]{width:72px}
+  .set-v select{width:100%}
+  .set-d{font-size:11.5px;color:var(--sub);line-height:1.5}
+  .qprev ul{margin:4px 0 0;padding-left:18px}
+  .qprev li{margin:2px 0}
+  .qprev .warnline{color:var(--warn);font-weight:600}
+  #tbody tr{cursor:pointer}
+  #tbody tr:hover td{background:#f8fafc}
+  .log{font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#0f172a;color:#e2e8f0;border-radius:8px;padding:8px 10px;max-height:360px;overflow:auto;white-space:pre-wrap;word-break:break-all}
+  .log .w{color:#fbbf24}.log .e{color:#f87171}.log .t{color:#64748b}.log .s{color:#93c5fd}
+  [hidden]{display:none !important}
+  .maps-mode .not-maps{display:none !important}
+  .lockscreen{position:fixed;inset:0;background:#0f172a;display:flex;align-items:center;justify-content:center;z-index:100}
+  .lockbox{background:#fff;border-radius:16px;padding:28px 28px 22px;width:340px;text-align:center;box-shadow:0 30px 80px rgba(0,0,0,.4)}
+  .lockbox h2{margin:4px 0 2px;font-size:17px;color:var(--pri2)}
+  .lock-ic{font-size:30px}
+  .lockbox input{text-align:center;font-size:15px;padding:9px}
+  .lockbox details{text-align:left}
+  .lock-err{color:#b91c1c;font-size:12px;min-height:18px;margin-top:4px}
+  .lockbar{background:#fef3c7;border:1px solid #f59e0b;color:#92400e;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:12px}
+  .presets{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 10px}
+  .presets button{padding:3px 10px;font-size:12px}
+  table.kv{border-collapse:collapse;width:100%;font-size:13px}
+  table.kv th{text-align:left;white-space:nowrap;vertical-align:top;padding:5px 10px 5px 0;color:#475569;font-weight:600}
+  table.kv td{padding:5px 0;vertical-align:top;white-space:normal;max-width:none;overflow:visible;text-overflow:clip;word-break:break-all}
+  table.kv th,table.kv td{border:0;background:none;position:static}
+  ul.qlist{max-height:220px;overflow:auto;margin:6px 0;padding-left:18px;font-size:12px}
+  .warnline{color:#b45309}
+  .modal{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;z-index:10;overflow:auto}
+  .mbox{background:#fff;border-radius:12px;max-width:900px;width:100%;padding:18px 20px;position:relative;box-shadow:0 20px 50px rgba(0,0,0,.25)}
+  .mclose{position:absolute;right:12px;top:10px;border:0;background:transparent;font-size:20px;cursor:pointer}
+  .mbox h3{margin:14px 0 6px;font-size:13px;color:var(--pri2)}
+  .kv{display:grid;grid-template-columns:150px 1fr;gap:3px 12px;font-size:12.5px}
+  .kv div:nth-child(odd){color:var(--sub)}
+  .mono{font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:8px;white-space:pre-wrap;word-break:break-all;max-height:260px;overflow:auto}
+</style>
+</head>
+<body>
+<header>
+  <h1>リスト全件取得</h1><span class="sub">条件検索 → サイト確認 → 条件で絞り込み</span>
+  <span class="sp"></span>
+  <button id="btn-logout" title="ログアウトすると、ログインするまでツールを使えません" hidden>ログアウト</button>
+  <button id="btn-lock" title="ログイン用のパスワードの設定">パスワード設定</button>
+  <button id="btn-debug" title="動きを記録して表示します">デバッグ</button>
+  <button id="export-settings" title="設定をファイルに保存">設定を保存</button>
+  <button id="import-settings" title="保存した設定を読み込む">設定を読込</button>
+  <input type="file" id="import-file" accept=".json" hidden>
+</header>
+
+<div class="wrap">
+  <!-- 左: 条件 -->
+  <div>
+    <div class="lockbar" id="lock-note" hidden>実行中は条件を変えられません（途中で変えると、前と後で違う条件の行が混ざるため）。変えるときは「一時停止」してください。結果の表示・コピーはそのまま使えます。</div>
+    <div class="card">
+      <h2><span class="num">1</span>用途（必須項目）</h2>
+      <div class="presets" id="presets"><span class="hint">よく使う設定：</span><button type="button" data-pr="clinic-phone">クリニック（電話営業）</button><button type="button" data-pr="clinic-form">クリニック（フォーム営業）</button><button type="button" data-pr="shop">店舗</button><button type="button" data-pr="company">会社</button></div>
+      <div class="seg">
+        <label><input type="radio" name="purpose" value="phone" checked>電話</label>
+        <label><input type="radio" name="purpose" value="email">メール</label>
+        <label><input type="radio" name="purpose" value="contact">問い合わせ</label>
+      </div>
+      <div class="hint" id="purpose-hint">電話番号が見つかった企業だけ残します</div>
+      <div class="f" style="margin-top:8px"><span class="lb">問い合わせフォームの確かめ方</span>
+      <select id="formRender">
+        <option value="auto">標準（見つからないときだけ表示して確かめる）</option>
+        <option value="deep">精度重視（候補はすべて表示して確かめる・遅い）</option>
+        <option value="off">高速（表示しない・Wix などは見落とすことがある）</option>
+      </select></div>
+      <div class="f"><span class="lb">「営業お断り」の記載があるとき</span>
+      <select id="salesNgMode"><option value="review">要確認にする（フォームの情報は残す）</option><option value="keep">一致に残す（印だけ付ける）</option><option value="exclude">除外する</option></select></div>
+      <div class="hint">候補のページを開いて、入力欄と送信ボタンがそろったフォームかを確かめます。静的なページで見つからないもの（Wix・STUDIO など）は、画面の左上に小さなウィンドウを開いて表示後の入力欄を数えます（1ページごとに自動で閉じます）。送信はしません。</div>
+      <div class="f" style="margin-top:10px"><span class="lb">狙う対象（複数選べます。選ばなければ種類で絞りません）</span>
+        <div class="seg" id="kind-seg">
+          <label><input type="checkbox" name="kind" value="company">会社</label>
+          <label><input type="checkbox" name="kind" value="shop">店舗</label>
+          <label><input type="checkbox" name="kind" value="clinic">クリニック・医院</label>
+        </div>
+        <div class="hint" id="kind-hint">サイトに出てくる特徴のことば（会社：会社概要・代表取締役・資本金…／店舗：営業時間・定休日・メニュー…／医院：診療時間・休診日・院長…）で種類を判定します。</div>
+        <details><summary>判定に使うことばを見る・編集する</summary>
+          <div class="hint">★を付けたことばは特に強い特徴（2点）、それ以外は1点。4点以上（名前が「〜歯科」「〜店」「株式会社〜」のような形なら2点以上）でその種類と判定します。空白・改行・読点で区切ります。</div>
+          <div class="f"><span class="lb">会社</span><textarea id="kw-company" style="min-height:70px"></textarea></div>
+          <div class="f"><span class="lb">店舗</span><textarea id="kw-shop" style="min-height:70px"></textarea></div>
+          <div class="f"><span class="lb">クリニック・医院</span><textarea id="kw-clinic" style="min-height:70px"></textarea></div>
+          <button type="button" id="btn-kw-reset" style="padding:3px 10px;font-size:12px">初期のことばに戻す</button>
+        </details>
+      </div>
+      <label class="chk"><input type="checkbox" id="excludeOrg" checked>学会・協会・紹介サイト・自治体・学校・同窓会など、事業者ではないサイトは除外</label>
+      <label class="chk"><input type="checkbox" id="japanOnly" checked>海外のサイト（.ph .cn .kr などの国別ドメイン）は除外</label>
+      <label class="chk"><input type="checkbox" id="industryCheck" checked>業種の確認：次のことばがサイトにない会社は除外</label>
+      <div class="inl"><input type="text" id="industryWords" placeholder="例: 歯科, 矯正, クリニック（どれか1つでもあればOK）" style="flex:1">
+        <button type="button" id="btn-ind-suggest" style="padding:4px 10px;font-size:12px">キーワードから入れる</button></div>
+      <div class="hint">サイトの名前・タイトル・説明・トップと会社概要の文章で確認します。空欄なら確認しません。あとから変えても読み直さずに判定し直します。</div>
+      <div class="hint" id="ind-old-note" style="color:var(--warn)"></div>
+    </div>
+
+    <div class="card">
+      <h2><span class="num">2</span>集め方</h2>
+      <div class="seg" style="margin-bottom:10px">
+        <label><input type="radio" name="srcMode" value="search" checked>検索エンジンで探す</label>
+        <label><input type="radio" name="srcMode" value="site">サイトの掲載企業を全部取る</label>
+        <label><input type="radio" name="srcMode" value="maps">Googleマップで探す</label>
+      </div>
+      <div class="hint" id="maps-hint" hidden>Googleマップで「キーワード 地域」を検索し、一覧を最後まで読みます。店名・電話・住所・カテゴリはマップの情報を使い、公式サイトはメール・問い合わせ・活動を確認するときだけ読みます（ウェブサイトの登録がない場所はマップの情報だけで判定）。店舗・クリニック向けです。1回の検索で取れるのは最大120件ほどなので、多いときは自動で細かい地域に分けます。マップは小さな別ウィンドウで開きます。そのウィンドウは閉じたり最小化したりせず、見える場所に置いておいてください（隠れていると一覧が読み込まれないことがあります）。</div>
+      <div id="site-fields" hidden>
+        <div class="f"><span class="lb">一覧ページのURL（掲載企業一覧の1ページ目）</span>
+          <input type="text" id="listUrl" placeholder="例: https://example.com/company/"></div>
+        <div class="inl"><button id="btn-probe" type="button">一覧を読み込んで確認</button></div>
+        <div class="qprev" id="probe-result">URLを入れて「一覧を読み込んで確認」を押すと、取れる件数の目安が出ます</div>
+        <details><summary>詳細ページの形を指定する（自動でうまく取れないとき）</summary>
+          <div class="f"><input type="text" id="detailPattern" placeholder="例: /company/*/ （* は任意の文字、# は数字）"></div></details>
+        <div class="f"><span class="lb">一覧の最大ページ数</span><input type="number" id="siteMaxPages" min="1" max="100000" value="10000"></div>
+        <label class="chk"><input type="checkbox" id="checkOfficial" checked>掲載先の公式サイトも確認する（メール・問い合わせ・従業員数・更新日などを補う）</label>
+        <div class="hint">一覧ページを順に読み、各企業の詳細ページを確認します。ログインが必要なサイトも、Chromeでログインしていればそのまま読めます。画面表示にJavaScriptが必要なサイトは読めないことがあります（その場合は一覧を開いて「このページの一覧を取得」を使ってください）。</div>
+      </div>
+      <div id="search-fields">
+      <div class="row2 not-maps">
+        <div class="f"><span class="lb">検索エンジン</span>
+          <select id="engine">
+            <option value="google">Google</option>
+            <option value="bing">Bing</option>
+            <option value="yahoo">Yahoo! JAPAN</option>
+            <option value="custom">その他（URLを指定）</option>
+            <option value="brave">Brave Search API（確認画面なし・全自動）</option>
+          </select></div>
+        <div class="f"><span class="lb">対象サイト（任意）</span><input type="text" id="site" placeholder="例: example.jp/company"></div>
+      </div>
+      <div class="f" id="custom-wrap" hidden><span class="lb">検索URL（{q}=キーワード、{page}=ページ番号、{start}=0,10,20…）</span>
+        <input type="text" id="customUrl" placeholder="https://example.com/search?q={q}&page={page}"></div>
+      <div class="f" id="api-wrap" hidden><span class="lb">Brave Search API キー</span>
+        <input type="password" id="braveKey" placeholder="APIキーを貼り付け" autocomplete="off">
+        <div class="hint">api-dashboard.search.brave.com で取得（1,000回あたり約5ドル、毎月5ドル分の無料枠あり）。1回で20件、1キーワードあたり最大10ページ（200件）まで取れます。キーはこのパソコンのChrome内にだけ保存されます。</div></div>
+      <div class="f" id="captcha-wrap"><span class="lb">確認画面（CAPTCHA）が出たら</span>
+        <select id="onCaptcha">
+          <option value="manual">止めて通知する（自分で確認して再開）</option>
+          <option value="wait">時間を置いて自動で再開する（15分→30分→60分）</option>
+          <option value="switch">別の検索エンジンに切り替えて続ける</option>
+        </select>
+        <label class="chk"><input type="checkbox" id="bringFront" checked>確認が必要なときは検索タブを前面に出す</label>
+        <div class="hint">検索タブで確認を済ませると、「再開」を押さなくても自動で続きから進みます。確認画面そのものを自動で解く機能はありません。待機秒数を長めにすると出にくくなります。</div></div>
+      <div class="hint not-maps">対象サイトを入れると、そのサイト内だけを検索します（キーワードは空欄でもOK）。サイトの掲載企業を漏れなく取りたいときは、上の「サイトの掲載企業を全部取る」を使ってください。</div>
+
+      <div class="f"><span class="lb">キーワード（1行に1つ）</span>
+        <textarea id="keywords" placeholder="例:&#10;製造業&#10;金属加工&#10;精密部品"></textarea></div>
+      <div class="hint not-maps">site: や -"…"、OR などの検索演算子を含む行は、書いたとおりに検索します（完全一致の " " は付けず、全角の ” “ は半角に直します）。例: <code>site:instagram.com "美容外科"</code></div>
+      <label class="chk not-maps"><input type="checkbox" id="exact" checked>完全一致（演算子のない行を " " で囲む）</label>
+      <label class="chk not-maps"><input type="checkbox" id="autoExtra" checked>用途に合わせた補助語を自動で組み合わせる <span class="hint" id="auto-extra-list"></span></label>
+      <div class="f not-maps"><span class="lb">検索の重点</span>
+        <select id="searchFocus"><option value="auto">おまかせ（用途と狙う対象から補助語を決める）</option><option value="wide">母数重視（補助語を付けない。数を集めて、あとで判定する）</option><option value="contact">問い合わせ重視（お問い合わせ・見積依頼）</option><option value="company">会社情報重視（会社概要・資本金）</option></select></div>
+      <details class="not-maps"><summary>補助語を追加する</summary>
+        <div class="f"><textarea id="extraWords" placeholder="1行に1つ（例: 株式会社 / 工場 / 本社）"></textarea></div>
+      </details>
+
+      <div id="syn-wrap" hidden><span class="lb" style="font-size:12px;color:var(--sub)">言い換え候補（押すとキーワードに追加）</span><div class="regions" id="syn-list"></div></div>
+      <label class="chk"><input type="checkbox" id="autoSplit" checked>取りきれないときは自動で細かい地域に分ける（全国 → 都道府県 → 市・東京23区 → 政令市の区）</label>
+      <label class="chk"><input type="checkbox" id="splitArea">最初から都道府県を指定する（指定した県だけを対象にする）</label>
+      <div id="area-wrap" hidden>
+        <div class="regions" id="regions"></div>
+        <div class="prefs" id="prefs"></div>
+      </div>
+
+      <div class="grp">
+        <div class="grp-h">検索の進め方</div>
+        <div class="set not-maps">
+          <div class="set-l">1回の検索で見る最大ページ数</div>
+          <div class="set-v"><input type="number" id="pagesPerQuery" min="1" max="1000" value="5"> ページ</div>
+          <div class="set-d">1ページ＝約10件。結果が尽きるか、新しい企業が出なくなれば、この数より前に次の検索へ進みます。</div>
+        </div>
+        <div class="set">
+          <div class="set-l">ページを開く間隔</div>
+          <div class="set-v"><input type="number" id="searchDelay" min="3" step="1" value="8"> 秒</div>
+          <div class="set-d">短いほど早く終わりますが、確認画面（CAPTCHA）が出やすくなります。8秒以上がおすすめです。</div>
+        </div>
+        <div class="set">
+          <div class="set-l">見切りの早さ</div>
+          <div class="set-v"><select id="stopPreset">
+            <option value="loose">ゆるめ：3ページ続けて0件／直近4ページで1件以下なら次へ</option>
+            <option value="standard" selected>標準：2ページ続けて0件／直近3ページで2件以下なら次へ（おすすめ）</option>
+            <option value="strict">きびしめ：1ページで0件／直近2ページで2件以下なら次へ</option>
+          </select></div>
+          <div class="set-d" id="stop-hint"></div>
+        </div>
+        <div class="set">
+          <div class="set-l">全体の上限</div>
+          <div class="set-v">検索 <input type="number" id="maxQueries" min="1" value="500"> 回まで ／ <input type="number" id="maxHours" min="0.5" step="0.5" value="3"> 時間まで</div>
+          <div class="set-d">どちらかに達したら終了します。「検索1回」は、キーワード×地域の組み合わせ1つです（ページ数ではありません）。</div>
+        </div>
+      </div>
+      <div class="qprev" id="qprev"></div>
+      </div>
+      <details><summary>除外するサイト（求人・SNS・ポータルなど）</summary>
+        <div class="f"><textarea id="excludes" style="min-height:120px"></textarea>
+        <div class="hint">「.go.jp」のように . から始めると、その末尾のドメインをすべて除外します</div></div>
+      </details>
+    </div>
+
+    <div class="card">
+      <h2><span class="num">3</span>指定条件（空欄は条件なし）</h2>
+      <div class="f"><span class="lb">従業員数</span>
+        <div class="inl"><input type="number" id="empMin" min="0"> 〜 <input type="number" id="empMax" min="0"> 名</div></div>
+      <div class="f"><span class="lb">資本金</span>
+        <div class="inl"><input type="number" id="capMin" min="0"> 〜 <input type="number" id="capMax" min="0"> 万円</div></div>
+      <div class="f"><span class="lb">設立（西暦）</span>
+        <div class="inl"><input type="number" id="foundFrom" min="1800" max="2100"> 〜 <input type="number" id="foundTo" min="1800" max="2100"> 年</div></div>
+      <div class="f"><span class="lb">従業員数と資本金</span>
+        <select id="capEmpMode"><option value="and">両方とも満たす</option><option value="or">どちらかを満たせばよい</option></select></div>
+      <div class="f"><span class="lb">サイトに記載がないとき</span>
+        <select id="unknownMode"><option value="review">要確認にする（会社概要が見つからない・開けないなども分けて表示）</option><option value="keep">一致に残す</option><option value="exclude">除外する</option></select></div>
+    </div>
+
+    <div class="card">
+      <h2><span class="num">4</span>アクティブチェック</h2>
+      <div class="f"><span class="lb">サイトの活動履歴（お知らせ・ニュース・ブログ・RSSの日付）</span>
+        <select id="activeMode">
+          <option value="none">チェックしない</option>
+          <option value="recent">直近の期間で指定</option>
+          <option value="range">日付の範囲で指定</option>
+        </select></div>
+      <div class="f" id="act-recent" hidden><div class="inl">直近 <input type="number" id="activeNum" min="1" value="6">
+        <select id="activeUnit" style="width:auto"><option value="day">日</option><option value="week">週間</option><option value="month" selected>ヶ月</option><option value="year">年</option></select> 以内に更新がある</div></div>
+      <div class="f" id="act-range" hidden><div class="inl"><input type="date" id="activeFrom" style="width:150px"> 〜 <input type="date" id="activeTo" style="width:150px"></div>
+        <div class="hint">この期間内の日付（お知らせ・ニュースなど）があれば一致。片方だけ入れてもOK</div></div>
+      <div class="f"><span class="lb">判定に使う情報</span>
+        <select id="activeSource">
+          <option value="both" selected>どちらか一方でも期間内に動きがあればOK（おすすめ）</option>
+          <option value="site">サイト内の日付だけ（お知らせ・ブログ・RSS）</option>
+          <option value="search">会社名で検索した結果だけ（ネット上の最近の言及・投稿・口コミ・求人など）</option>
+        </select>
+        <div class="hint" id="active-src-hint"></div></div>
+      <label class="chk"><input type="checkbox" id="keepNoDate">日付が見つからない企業も残す</label>
+      <div class="hint">期間はあとから変えても、サイトを読み直さずに判定し直します（コピーライトの年は自動更新されることが多いので使いません）</div>
+    </div>
+
+    <div class="card">
+      <h2><span class="num">5</span>サイト確認の設定</h2>
+      <div class="row2">
+        <div class="f"><span class="lb">同時に確認するサイト数</span><input type="number" id="concurrency" min="1" max="8" value="4"></div>
+        <div class="f"><span class="lb">同じサイトへのアクセス間隔（秒）</span><input type="number" id="hostInterval" min="0.5" step="0.5" value="1"></div>
+      </div>
+      <div class="inl"><label class="chk"><input type="checkbox" id="notify" checked>デスクトップ通知を出す（確認画面・完了・エラー）</label>
+        <button id="btn-test-notify" type="button" style="padding:3px 10px;font-size:12px">通知をテスト</button></div>
+      <label class="chk"><input type="checkbox" id="snsLogin">SNS（Instagram など）はログインした状態で読む</label>
+      <div class="hint">オンにすると取れる情報（プロフィール文・リンク・投稿日）が増えますが、大量に読むとSNS側でアカウントが制限されることがあります。初期設定はオフ（検索結果の説明文と公開情報から判定）。SNSへのアクセスは自動で3秒以上の間隔を空けます。</div>
+      <div class="hint" id="notify-hint">通知が出ないときは、パソコンの設定で Google Chrome の通知を許可してください（Mac: システム設定 → 通知 → Google Chrome ／ Windows: 設定 → システム → 通知 → Google Chrome）。</div>
+      <div class="hint">各社のトップ・会社概要・お問い合わせページなどを1社あたり2〜4ページ読みます。条件はあとから変えても、読み直さずに判定し直します。</div>
+    </div>
+
+    <div class="card">
+      <h2><span class="num">6</span>名前で追加検索（サイトで見つからなかった項目を補う）</h2>
+      <div class="hint" style="margin-bottom:6px">サイトを確認したあとに、会社名（メールは公式サイトのドメイン）で検索エンジンを使って検索し、検索結果の説明文から補います。</div>
+      <label class="chk"><input type="checkbox" id="enActivity" checked>活動：ネット上の最近の言及（④の期間で検索。Googleは期間を指定して検索します）</label>
+      <label class="chk"><input type="checkbox" id="enEmail" checked>メールアドレス（「@ドメイン」で検索）</label>
+      <label class="chk"><input type="checkbox" id="enAddress" checked>住所</label>
+      <label class="chk"><input type="checkbox" id="enPhone">電話番号</label>
+      <div class="f"><span class="lb">対象</span>
+        <select id="enTarget">
+          <option value="ok">条件に合う企業だけ（おすすめ）</option>
+          <option value="all">確認したすべての企業</option>
+        </select>
+        <div class="hint">「条件に合う企業だけ」は、メールなし・更新日なしなど、補えば一致しそうな理由だけで除外された企業も含みます。</div></div>
+      <div class="f"><span class="lb">念入りさ</span>
+        <select id="enDepth">
+          <option value="thorough" selected>念入り：見つからなければ別の検索も試す（1項目につき最大3通り）</option>
+          <option value="standard">標準：1項目につき1回だけ</option>
+        </select>
+        <div class="hint">念入りの例（メール）：「"@ドメイン"」→ 見つからなければ「site:ドメイン "@ドメイン"」（そのサイトのまだ読んでいないページから探す）→「"会社名" メールアドレス」。見つかった時点で止めます。</div></div>
+      <label class="chk"><input type="checkbox" id="enAuto" checked>サイト確認が終わったら自動で実行する</label>
+      <div class="qprev" id="enrich-est">サイトを確認すると、対象の数と検索回数の目安が出ます</div>
+      <div class="actions"><button id="btn-enrich" type="button">名前で追加検索を実行</button></div>
+      <div class="hint">見つからなかった項目だけを検索します（すでに検索した項目は繰り返しません）。②で選んだ検索エンジンを使い（APIの場合はGoogle）、確認画面が出たら同じように通知します。1社あたり最大で項目の数だけ検索するので、数が多いときは時間がかかります。</div>
+    </div>
+  </div>
+
+  <!-- 右: 実行と結果 -->
+  <div>
+    <div class="card">
+      <div class="stats">
+        <div class="stat"><div class="v" id="st-found">0</div><div class="l">収集した企業</div></div>
+        <div class="stat"><div class="v" id="st-checked">0</div><div class="l">サイト確認済み</div></div>
+        <div class="stat ok"><div class="v" id="st-ok">0</div><div class="l">一致（そのまま使える）</div></div>
+        <div class="stat"><div class="v" id="st-rev" style="color:#92400e">0</div><div class="l">要確認</div></div>
+        <div class="stat"><div class="v" id="st-q">0 / 0</div><div class="l" id="st-q-label">検索クエリ</div></div>
+      </div>
+      <div class="progrow"><div class="bar"><div id="bar"></div></div><span class="pct" id="pct-all">0%</span></div>
+      <div class="eta" id="eta"></div>
+      <div class="etasub" id="eta-sub"></div>
+      <div class="msg" id="msg">条件を入れて「検索して集める」を押してください。</div>
+      <div class="actions">
+        <button class="pri big" id="btn-search">▶ 検索して集める</button>
+        <button id="btn-pause" hidden>■ 一時停止</button>
+        <button id="btn-resume" hidden>再開</button>
+        <button id="btn-check">サイト確認だけ実行</button>
+        <button id="btn-recheck-failed" title="タイムアウト・混雑などで開けなかった行と、問い合わせページを開けなかった行だけを確認し直します">開けなかった行を確認し直す</button>
+        <button id="btn-recheck-all" title="確認済みの会社をもう一度確認します（新しい読み取り方で名前・業種・メールを取り直す）">全件を確認し直す</button>
+        <span style="flex:1"></span>
+        <button id="btn-csv-ok" class="pri">CSV（一致のみ）</button>
+        <button id="btn-csv-okrev">CSV（一致＋要確認）</button>
+        <button id="btn-csv-all">CSV（全件・判定付き）</button>
+        <button id="btn-clear">データ消去</button>
+      </div>
+      <div class="hint">検索が終わると自動でサイト確認に進みます。確認中はこの画面を開いたままにしてください（ほかのタブで作業してOK）。</div>
+    </div>
+
+    <div class="card">
+      <div class="tools">
+        <select id="viewState" style="width:auto"><option value="ok" selected>一致のみ（そのまま使える行）</option><option value="all">すべて表示</option><option value="review">要確認のみ</option><option value="okrev">一致＋要確認</option><option value="ng">除外のみ</option><option value="fixed">人が直した行</option></select>
+        <input type="text" id="filter" placeholder="表の中を絞り込み" style="max-width:220px">
+        <button id="btn-copy" type="button" class="pri" title="表に表示している行を、スプレッドシートやExcelにそのまま貼れる形でコピー">表示中の行をコピー</button>
+        <button id="btn-cols" type="button">出力する項目を選ぶ</button>
+        <span class="hint" id="cols-note"></span>
+        <button id="btn-fix-export" type="button" title="画面で直した行を、元の読み取り結果・サイトの中身と一緒に書き出します。送ってもらえれば同じ間違いを直します">直した内容を書き出す</button>
+        <button id="btn-debug-export" type="button" title="1社ごとに、名前・電話・メール・問い合わせ先の候補と取得元、開いたページのHTTPの状態、判定の理由を書き出します（JSON Lines）">詳細ログを書き出す</button>
+        <span class="sp"></span><span class="hint" id="tbl-note"></span>
+      </div>
+      <div class="issue-bar" id="issue-bar"></div>
+      <div class="tblwrap"><table>
+        <thead><tr><th>判定</th><th>クリニック名・会社名</th><th>法人名</th><th>種類</th><th>電話</th><th>メール</th><th>問い合わせ</th><th>従業員</th><th>資本金</th><th>設立</th><th>最終更新</th><th>理由</th><th>URL</th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table></div>
+      <div class="hint">行をクリックすると詳細が出ます。要確認の行は、詳細画面で名前・電話などを直して「この内容で確定」すると一致になります（確認し直しても消えません）。</div>
+    </div>
+
+    <div class="card" id="debug-card" hidden>
+      <h2>デバッグ</h2>
+      <div class="f"><span class="lb">URLを1件だけ確認（抽出結果をその場で表示）</span>
+        <div class="inl"><input type="text" id="test-url" placeholder="https://… （公式サイト・掲載ページ・Instagram など）" style="flex:1;min-width:260px">
+          <label class="chk" style="margin:0"><input type="checkbox" id="test-page">掲載ページとして</label>
+          <button id="btn-test-url" type="button">確認</button></div></div>
+      <div class="tools">
+        <select id="log-level" style="width:auto"><option value="all">すべて</option><option value="warn">注意・エラーのみ</option><option value="error">エラーのみ</option></select>
+        <span class="sp"></span>
+        <button id="btn-log-copy" type="button">ログをコピー</button>
+        <button id="btn-log-save" type="button">ログを保存</button>
+        <button id="btn-log-clear" type="button">クリア</button>
+      </div>
+      <div class="log" id="log"></div>
+    </div>
+  </div>
+</div>
+
+<div class="lockscreen" id="lockscreen" hidden>
+  <div class="lockbox">
+    <div class="lock-ic">🔒</div>
+    <h2>リスト全件取得</h2>
+    <div class="hint" style="margin-bottom:10px">ログインしてください</div>
+    <input type="password" id="lock-pw" autocomplete="current-password" placeholder="パスワード">
+    <div class="lock-err" id="lock-err"></div>
+    <button class="pri big" id="lock-go" type="button" style="width:100%;margin-top:8px">ログイン</button>
+    <details style="margin-top:14px"><summary>パスワードを忘れた場合</summary>
+      <div class="hint">パスワードは元に戻せない形で保存しているため、確認できません。初期化すると、集めたデータ・設定・記録がすべて消え、パスワードは最初に渡された初期パスワードに戻ります。</div>
+      <button id="lock-reset" type="button" style="margin-top:6px;color:#b91c1c">すべて消して初期化する</button>
+    </details>
+  </div>
+</div>
+
+<div class="modal" id="pw-modal" hidden><div class="mbox" style="max-width:460px"><button class="mclose" id="pw-close">×</button>
+  <h2 style="margin:0 0 10px;font-size:16px">ログイン用のパスワード</h2>
+  <div id="pw-state" class="hint"></div>
+  <div class="f" id="pw-cur-wrap"><span class="lb">今のパスワード</span><input type="password" id="pw-cur" autocomplete="current-password"></div>
+  <div class="f"><span class="lb" id="pw-new-lb">新しいパスワード（4文字以上）</span><input type="password" id="pw-new" autocomplete="new-password"></div>
+  <div class="f"><span class="lb">新しいパスワード（確認）</span><input type="password" id="pw-new2" autocomplete="new-password"></div>
+  <div class="lock-err" id="pw-err"></div>
+  <div class="actions"><button class="pri" id="pw-save" type="button">設定する</button><button id="pw-remove" type="button">パスワードを外す</button></div>
+  <div class="hint" style="margin-top:10px">最初は初期パスワードが設定されています。ここで自分のパスワードに変えられます。ログインしたら、右上の「ログアウト」を押すまでは切れません（Chromeを閉じても・時間がたってもログインしたまま）。<br>ログアウトしても、実行中の検索・サイト確認はそのまま続きます。止めたいときは、先に「一時停止」を押してください。<br>このパスワードは、このパソコンのChromeでほかの人にツールを使われないためのものです（集めたデータそのものを暗号化するものではありません）。</div>
+</div></div>
+
+<div class="modal" id="cols-modal" hidden><div class="mbox" style="max-width:560px"><button class="mclose" id="cols-close">×</button>
+  <h2 style="margin:0 0 6px;font-size:16px">出力する項目</h2>
+  <div class="hint" style="margin-bottom:8px">「表示中の行をコピー」とCSVの両方に使います。並び順はこの一覧の順です。</div>
+  <div class="actions" style="margin:0 0 8px"><button type="button" data-preset="rec">おすすめ</button><button type="button" data-preset="all">すべて</button><button type="button" data-preset="none">全部外す</button></div>
+  <div id="cols-list" style="columns:2;column-gap:20px"></div>
+  <label class="chk" style="margin-top:10px"><input type="checkbox" id="copy-header" checked>コピーするときに見出し（項目名）の行も含める</label>
+</div></div>
+
+<div class="modal" id="start-modal" hidden><div class="mbox" style="max-width:640px"><button class="mclose" id="start-close">×</button><div id="start-body"></div></div></div>
+<div class="modal" id="modal" hidden><div class="mbox"><button class="mclose" id="modal-close">×</button><div id="modal-body"></div></div></div>
+<script src="lock.js"></script>
+<script src="lib.js"></script>
+<script src="areas.js"></script>
+<script src="extract.js"></script>
+<script src="sitecrawl.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
