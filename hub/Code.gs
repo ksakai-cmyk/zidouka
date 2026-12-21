@@ -16,7 +16,7 @@
  */
 var HUB_VERSION = '1.6.1';
 
-var SH = { dash: 'ダッシュボード', master: 'マスター', imp: '取込', dup: '重複・除外', ofza: 'OFZA確認', anken: '案件', cfg: '設定', log: '実行ログ' };
+var SH = { dash: 'ダッシュボード', master: 'マスター', imp: '取込', dup: '重複・除外', ofza: 'OFZA確認', anken: '案件', cfg: '設定', log: '実行ログ', exist: '既存送付の索引' };
 // リストのタブ：名前が「リスト：」で始まるタブに、リストを見出しごと貼る（例：リスト：美容 / リスト：飲食）
 var LIST_PREFIX = /^リスト[：:]\s*/;
 var LIST_STATUS = '統合ブック';   // リストのタブの右端に足す列。取り込んだら管理ID、重複なら「重複（…）」を入れる
@@ -62,6 +62,8 @@ var CFG_DEFAULTS = [
   ['DM送信タブ', '統合ブック', 'Instagram DM の行を足すタブ（フォームと同じでも可）'],
   ['メール送信ブックID', '13XwFJTzjz_6__LyJYGr1arJgTWiHQ8-hkHlwNKrB8wE', '一括送信ツールの管理シートの ID（URL でも可）'],
   ['メール送信シート', '統合ブック', 'メールの行を足す案件シート（初期設定で「全ジャンル」の見出しから作ります。案件タブで案件ごとに変えられます）'],
+  ['重複を照合する既存ブックID', '1KJFTzmvtEW48DNmOrPW__nkd33eybEFEtqRbEMS4NIE, 13XwFJTzjz_6__LyJYGr1arJgTWiHQ8-hkHlwNKrB8wE', '他の担当も使う既存の送付ブック（ID か URL をカンマ区切り）。全部のタブを読み、同じ会社（電話・HP・メール・Instagram）があれば OFZA に回す前に止めます。「統合ブック」タブは読みません'],
+  ['既存ブックに同じ会社があったら', '除外する', '「除外する」か「要確認にする」'],
   ['合言葉（ツール連携）', '', '営業オート管理・リスト作成ツールと同じ合言葉（初期設定で自動で作ります。変えたときは営業オート管理の「つなぎ先」も変える）'],
   ['最終実行', '', '（自動で書きます）']
 ];
@@ -76,9 +78,60 @@ var OFZA_BM = ['ofza問題なし', '成約済みNG', '商談済みNG', '画面�
 var OFZA_NG = ['成約済みNG', '商談済みNG', '画面誘導NG', '送付1月以内NG'];
 
 // フォーム送信ツールの列（1行目が見出し・2行目からデータ）
-var FORM = { company: 1, url: 2, phone: 3, ready: 6, status: 7, sentAt: 8, reason: 9, target: 12, hubId: 13 };
+var FORM = { company: 1, url: 2, phone: 3, ready: 6, status: 7, sentAt: 8, reason: 9, target: 12, hubId: 13, ofza: 17 };
 // 一括送信ツールの列（2行目が見出し・3行目からデータ）
-var MAIL = { headerRow: 2, dataRow: 3, name: 1, phone: 2, url: 3, email: 4, form: 5, subject: 7, body: 8, approve: 9, done: 10, sentAt: 11, error: 12, state: 14, fuSubject: 15, fuBody: 16, fuDone: 17, hubId: 19 };
+var MAIL = { headerRow: 2, dataRow: 3, name: 1, phone: 2, url: 3, email: 4, form: 5, subject: 7, body: 8, approve: 9, done: 10, sentAt: 11, error: 12, state: 14, fuSubject: 15, fuBody: 16, fuDone: 17, hubId: 19, ofza: 20 };
+// 送付シートの「OFZA状況」列（統合ブックが書く。集計と、AI の本文作成の対象選びに使う）
+var OFZA_STATE_HEADER = 'OFZA状況';
+var OFZA_STATE = { only: '確認のみ（本文未対応）', before: '記載前（本文済み）', ok: '記載済み（送付許可）', sent: '送付済み', draft: '下書き', fail: '送付できず', out: '除外', check: '要確認' };
+// マスターの行と手段から、送付シートの OFZA状況 を決める
+function ofzaState_(r, k) {
+  var v = String(r.get(CH[k].cell) || '');
+  var rec = r.get('OFZA記載完了') === true;
+  if (v === '送信済み') return OFZA_STATE.sent;
+  if (v === '下書き') return OFZA_STATE.draft;
+  if (v === '中止') return r.get('状況') === '要確認' ? OFZA_STATE.check : OFZA_STATE.out;
+  if (/^不要/.test(v)) return OFZA_STATE.out;
+  if (v === HOLD + '（本文あり）') return rec && r.get('流し方') !== '準備まで' ? OFZA_STATE.ok : OFZA_STATE.before;
+  if (v.indexOf(HOLD) === 0 || v === '配布済み') return rec && r.get('流し方') !== '準備まで' ? OFZA_STATE.ok : OFZA_STATE.only;
+  if (v === '送付待ち') return OFZA_STATE.ok;
+  if (v === '要確認') return OFZA_STATE.check;
+  if (v && v !== '予定' && v !== '—') return OFZA_STATE.fail + '（' + v + '）';
+  return '';
+}
+// 送付シートの OFZA状況 列を書く（変わった行だけ、同じ値ごとにまとめて1回）
+function writeOfzaStates_(sh, firstRow, hubCol, col, byId, header, headerRow) {
+  var last = sh.getLastRow();
+  if (last < firstRow) return 0;
+  // 見出し「OFZA状況」の列を探す。なければ、使っている列（フォームの N〜P は集計）より右の空き列に作る
+  var lc = Math.max(sh.getLastColumn(), 1);
+  var hs = sh.getRange(headerRow, 1, 1, lc).getDisplayValues()[0].map(function (x) { return String(x).trim(); });
+  var found = hs.indexOf(header);
+  if (found >= 0) col = found + 1;
+  else {
+    col = Math.max(col, lc + 1);
+    if (sh.getMaxColumns() < col) sh.insertColumnsAfter(sh.getMaxColumns(), col - sh.getMaxColumns());
+    sh.getRange(headerRow, col).setValue(header).setFontWeight('bold');
+  }
+  var ids = sh.getRange(firstRow, hubCol, last - firstRow + 1, 1).getValues();
+  var cur = sh.getRange(firstRow, col, last - firstRow + 1, 1).getValues();
+  var byVal = {}, n = 0;
+  ids.forEach(function (x, i) {
+    var key = String(x[0] || '').trim();
+    if (!key) return;
+    var dm = /#DM$/.test(key);
+    var r = byId[key.replace(/#DM$/, '')];
+    if (!r) return;
+    var want = ofzaState_(r, sh.__mail ? 'メール' : dm ? 'DM' : 'フォーム');
+    if (String(cur[i][0] || '') === want) return;
+    var a1 = colLetter_(col) + (firstRow + i);
+    (byVal[want] = byVal[want] || []).push(a1);
+    n++;
+  });
+  Object.keys(byVal).forEach(function (v) { setCells_(sh, byVal[v], v === '' ? null : v); });
+  return n;
+}
+function colLetter_(c) { var s = ''; while (c > 0) { var m = (c - 1) % 26; s = String.fromCharCode(65 + m) + s; c = Math.floor((c - 1) / 26); } return s; }
 var HUB_ID_HEADER = '管理ID（統合ブック）';
 
 // 結果の分け方
@@ -222,6 +275,7 @@ function run_() {
     var mt = masterTable_();
     out.push(normalizeMaster_(mt));
     out.push(releaseFromDash_(mt, ctx));
+    out.push(refreshExistingIndex_(ctx));
     out.push(syncOfza_(mt, ctx));
     out.push(collectResults_(mt, ctx));
     out.push(routeRows_(mt, ctx));
@@ -230,6 +284,7 @@ function run_() {
     out.push(releaseRecorded_(mt, ctx));
     setStages_(mt);
     mt.flush();
+    if (!late_(ctx)) labelTools_(mt, ctx);
     updateDash_(mt, ctx);
     if ((ctx.more || late_(ctx)) && scheduleContinue_()) out.push('続きを1分後に動かします');
     var msg = out.filter(Boolean).join(' ／ ') || '変化なし';
@@ -248,8 +303,8 @@ var IMPORT_ALIASES = {
   '会社名': ['クリニック名・会社名', '会社名', '店舗名', '店名', '名前', '顧客名'],
   '法人名': ['法人名'],
   '種類': ['種類（判定）', '種類'],
-  '電話番号': ['電話番号', '電話'],
-  'HP': ['URL', 'HP', 'ホームページ', '公式サイト'],
+  '電話番号': ['電話番号', '電話', '電話番号（管理用）'],
+  'HP': ['URL', 'HP', 'ホームページ', '公式サイト', 'HP（トップURL）'],
   'メールアドレス': ['メールアドレス', 'メール'],
   '問い合わせURL': ['問い合わせURL', '問い合わせフォーム', '問い合わせ先URL', '問い合わせ先指定URL（任意・Instagram可）', '問い合わせ先指定URL', 'お問い合わせURL', 'フォームURL', '問い合わせフォームURL', '問い合わせ先'],
   '問い合わせの種類': ['問い合わせの種類'],
@@ -1042,6 +1097,15 @@ function syncOfza_(mt, ctx) {
     var o2 = byId[id];
     if (!o2) {
       if (r.get('状況') === 'OFZA待ち') {
+        var ex = existingHit_(r, ctx);
+        if (ex === 'wait') return; // 既存ブックの索引を作っている途中：照合が済むまで OFZA に回さない
+        if (ex) {
+          r.set('状況', /要確認/.test(String(ctx.cfg['既存ブックに同じ会社があったら'] || '')) ? '要確認' : '除外');
+          r.set('理由・メモ', '既存の送付シートに同じ会社：' + ex);
+          r.set('最終更新', new Date());
+          ctx.existHits = (ctx.existHits || 0) + 1;
+          return;
+        }
         var url = r.get('HP') || r.get('Instagram');
         newRows.push({ id: id, company: r.get('会社名'), url: url, phone: r.get('電話番号') });
         r.set('状況', 'OFZA待ち');
@@ -1069,8 +1133,84 @@ function syncOfza_(mt, ctx) {
   }
   var parts = [];
   if (sent) parts.push('OFZA へ ' + sent + '件');
+  if (ctx.existHits) parts.push('既存の送付シートと重複 ' + ctx.existHits + '件');
   if (got) parts.push('OFZA 結果 ' + got + '件');
   return parts.join('・');
+}
+
+/* ---------------------------------------------------------------- 既存の送付ブックとの重複照合 */
+
+// 既存ブックの全タブから、電話・HP・メール・Instagram のキーを集めた索引（統合ブックの「既存送付の索引」タブ）。1日1回作り直す。
+// 時間が足りなければ、読み終えたタブを覚えて次の回に続ける（終わるまでは新しい行を OFZA に回さない）
+function existingIds_(cfg) {
+  return String(cfg['重複を照合する既存ブックID'] || '').split(/[,\s、]+/).map(bookId_).filter(function (x) { return x && x.length >= 20; });
+}
+function existingKeys_(o) {
+  var ks = rowKeys_(o);
+  var m = String(o['メールアドレス'] || '').trim().toLowerCase().match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/);
+  if (m) ks.push('メール ' + m[0]);
+  return ks;
+}
+function refreshExistingIndex_(ctx) {
+  var ids = existingIds_(ctx.cfg);
+  var p = PropertiesService.getScriptProperties();
+  var today = fmtDate_(new Date());
+  var sig = today + '|' + ids.join(',');
+  var st = {};
+  try { st = JSON.parse(p.getProperty('existIndex') || '{}'); } catch (e) { st = {}; }
+  if (st.sig === sig && st.done) return '';
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ix = ss.getSheetByName(SH.exist);
+  if (!ix) { ix = ss.insertSheet(SH.exist); }
+  if (st.sig !== sig) { ix.clear(); ix.getRange(1, 1, 1, 2).setValues([['キー', 'どこにあるか']]).setFontWeight('bold'); st = { sig: sig, read: [], done: false }; }
+  var added = 0, errs = [];
+  for (var b = 0; b < ids.length; b++) {
+    var book;
+    try { book = SpreadsheetApp.openById(ids[b]); } catch (e) { errs.push(ids[b] + '：' + e); continue; }
+    var sheets = book.getSheets();
+    for (var k = 0; k < sheets.length; k++) {
+      var sh = sheets[k], name = sh.getName();
+      var tag = ids[b] + '|' + name;
+      if (st.read.indexOf(tag) >= 0 || name === '統合ブック') continue;
+      if (late_(ctx)) { p.setProperty('existIndex', JSON.stringify(st)); ctx.more = true; return '既存ブックを照合用に読み込み中（' + st.read.length + 'タブ済み）'; }
+      st.read.push(tag);
+      var lr = sh.getLastRow(), lc = Math.min(sh.getLastColumn(), 40);
+      if (lr < 2 || lc < 1) continue;
+      var top = sh.getRange(1, 1, Math.min(3, lr), lc).getDisplayValues();
+      var hr = -1, map = null;
+      for (var i = 0; i < top.length; i++) { var m0 = mapImportHeader_(top[i]); if (m0['会社名'] != null || m0['HP'] != null) { hr = i; map = m0; break; } }
+      if (hr < 0) continue;
+      var vals = sh.getRange(hr + 2, 1, lr - hr - 1, lc).getDisplayValues();
+      var where = book.getName() + '／' + name;
+      var out = [];
+      vals.forEach(function (v) {
+        var o = {};
+        ['会社名', 'HP', '電話番号', 'メールアドレス', 'Instagram'].forEach(function (f) { if (map[f] != null) o[f] = v[map[f]]; });
+        existingKeys_(o).forEach(function (key) { out.push([key, where]); });
+      });
+      if (out.length) { ix.getRange(ix.getLastRow() + 1, 1, out.length, 2).setValues(out); added += out.length; }
+    }
+  }
+  st.done = true;
+  p.setProperty('existIndex', JSON.stringify(st));
+  if (errs.length) log_('エラー', '既存ブックを開けませんでした（照合から外しています）：' + errs.join(' ／ '));
+  return '既存の送付ブックの索引を作りました（' + st.read.length + 'タブ）';
+}
+// マスターの行が既存ブックにあるか。あれば「どこ：キー」、索引が未完成なら 'wait'
+function existingHit_(r, ctx) {
+  if (!existingIds_(ctx.cfg).length) return '';
+  if (!ctx.existIdx) {
+    var st = {};
+    try { st = JSON.parse(PropertiesService.getScriptProperties().getProperty('existIndex') || '{}'); } catch (e) { st = {}; }
+    if (!st.done) return 'wait';
+    var ix = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SH.exist);
+    var idx = {};
+    if (ix && ix.getLastRow() > 1) ix.getRange(2, 1, ix.getLastRow() - 1, 2).getValues().forEach(function (v) { if (!idx[v[0]]) idx[v[0]] = v[1]; });
+    ctx.existIdx = idx;
+  }
+  var ks = existingKeys_(rowObj_(r));
+  for (var i = 0; i < ks.length; i++) if (ctx.existIdx[ks[i]]) return ctx.existIdx[ks[i]] + '（' + ks[i] + '）';
+  return '';
 }
 
 /* ---------------------------------------------------------------- ③ 振り分け */
@@ -1345,6 +1485,22 @@ function collectResults_(mt, ctx) {
   return n ? '結果 ' + n + '件' : '';
 }
 
+// 送付シートの OFZA状況 列を、マスターに合わせて書き直す
+function labelTools_(mt, ctx) {
+  var byId = {};
+  mt.rows.forEach(function (r) { if (r.get('管理ID')) byId[r.get('管理ID')] = r; });
+  var seen = {}, n = 0;
+  [''].concat(Object.keys(ankens_(ctx))).forEach(function (an) {
+    Object.keys(CH).forEach(function (k) {
+      var t = toolFor_(ctx, k, an);
+      if (!t || seen[t.key] || !t.label) return;
+      seen[t.key] = 1;
+      try { n += t.label(byId); } catch (e) { log_('エラー', 'OFZA状況の列を書けませんでした：' + e); }
+    });
+  });
+  return n;
+}
+
 /* ================================================================ 各ツールのブック */
 
 // 案件タブを読む（案件名 → 設定）
@@ -1461,6 +1617,7 @@ function formTool_(bookId, tab) {
       });
       return n;
     },
+    label: function (byId) { return writeOfzaStates_(sh, 2, FORM.hubId, FORM.ofza, byId, OFZA_STATE_HEADER, 1); },
     // 送信待ちで本文ができている行の G を空にして、送信の対象に戻す（古い順に最大 limit 件）
     release: function (keys, limit) {
       var want = {}; keys.forEach(function (k, i) { want[k] = i; });
@@ -1498,7 +1655,9 @@ function mailTool_(bookId, tab) {
   if (hubHead && hubHead !== HUB_ID_HEADER) bad.push('S列に別の見出し「' + hubHead + '」があります');
   if (bad.length) return { error: 'メール送信のシート「' + tab + '」の見出しが想定と違うので、何も書きません：' + bad.join('、') };
   if (!hubHead) sh.getRange(MAIL.headerRow, MAIL.hubId).setValue(HUB_ID_HEADER).setFontWeight('bold');
+  sh.__mail = true;
   return {
+    label: function (byId) { return writeOfzaStates_(sh, MAIL.dataRow, MAIL.hubId, MAIL.ofza, byId, OFZA_STATE_HEADER, MAIL.headerRow); },
     append: function (rows) {
       var start = Math.max(lastDataRow_(sh, [MAIL.name, MAIL.email], MAIL.dataRow) + 1, MAIL.dataRow);
       var need = start + rows.length - 1;

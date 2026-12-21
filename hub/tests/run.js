@@ -162,6 +162,11 @@ test('初期設定でタブができる', () => {
   const set = (k, v) => { const i = keys.findIndex((r) => r[0] === k); cfgSh.put(i + 1, 2, v); };
   set('フォーム送信ブックID', 'https://docs.google.com/spreadsheets/d/' + FORM_ID + '/edit');
   set('メール送信ブックID', MAIL_ID);
+  // 既存の送付ブック（他の担当のタブ）。統合ブックのタブは読まない
+  const old = new FakeBook('OLDBOOK_000000000000000000000000000', '既存の送付ブック'); E.__books[old.id] = old;
+  const os = old.insertSheet('酒井'); ['会社名', 'HP（トップURL）', '電話番号（管理用）'].forEach((h, i) => os.put(1, i + 1, h)); os.put(2, 1, '既存社'); os.put(2, 2, 'https://kizon.example.jp/'); os.put(2, 3, '06-1234-5678');
+  const ot = old.insertSheet('統合ブック'); ['会社名', 'HP'].forEach((h, i) => ot.put(1, i + 1, h)); ot.put(2, 1, '統合の行'); ot.put(2, 2, 'https://togo.example.jp/');
+  set('重複を照合する既存ブックID', old.id);
   set('フォーム送信タブ', '送信リスト'); set('DM送信タブ', '送信リスト'); set('メール送信シート', '全ジャンル');
   // 案件タブにメールだけの案件を足す
   const ak = hub.getSheetByName('案件');
@@ -267,6 +272,8 @@ test('OFZA の結果で振り分けて、各ツールのブックに配る', () 
   assert.strictEqual(fs1.cell(3, 13), byName('A社')['管理ID']);
   assert.strictEqual(fs1.cell(3, 6), false, 'F のチェックには触らない');
   assert.strictEqual(fs1.cell(3, 7), '送信待ち', 'OFZA に記載するまでは G＝送信待ち（送信の対象にならない）');
+  assert.strictEqual(fs1.cell(1, 17), 'OFZA状況');
+  assert.strictEqual(fs1.cell(3, 17), '確認のみ（本文未対応）');
   assert.strictEqual(fs1.cell(1, 13), '管理ID（統合ブック）');
   const dmRow = [3, 4, 5, 6].find((r) => String(fs1.cell(r, 13)).endsWith('#DM'));
   assert.ok(dmRow, 'DM の行がある');
@@ -367,10 +374,13 @@ test('メールの行は OFZA に記載できるまで I「承認」を入れず
   assert.strictEqual(byName('M社')['メール'], '送信待ち（本文あり）');
   assert.strictEqual(ofza.cell(or, colIndex('B')), '記載OK', '本文ができたら OFZA に記載してよい印');
   assert.strictEqual(ms2.cell(3, 9) || '', '', 'まだ記載していないので承認なし');
+  assert.strictEqual(ms2.cell(2, 20), 'OFZA状況');
+  assert.strictEqual(ms2.cell(3, 20), '記載前（本文済み）');
   ofza.put(or, colIndex('CA'), true); // OFZA照合ツールが記載した
   E.run_();
   assert.strictEqual(ms2.cell(3, 9), '承認', '記載できたので送る');
   assert.strictEqual(byName('M社')['メール'], '送付待ち');
+  assert.strictEqual(ms2.cell(3, 20), '記載済み（送付許可）', '記載済み＝送付許可');
 });
 
 test('OFZA に記載できなかった行は送らずに要確認にする', () => {
@@ -443,6 +453,20 @@ test('空き時間に OFZA と本文作成まで済ませ、あとで準備済�
   assert.strictEqual(ms.cell(r3, 9), '承認');
   assert.strictEqual(byName('P1社')['流し方'], '送付まで');
   assert.strictEqual(byName('P1社')['フォーム'], '送付待ち');
+});
+
+test('既存の送付ブックにある会社は、OFZA に回す前に除外する（統合ブックのタブは見ない）', () => {
+  const im = hub.getSheetByName('取込');
+  im.put(1, 2, '全ジャンル');
+  [['会社名', 'URL', '問い合わせURL', '問い合わせの種類'], ['既存社のコピー', 'https://www.kizon.example.jp/', 'https://kizon.example.jp/contact/', 'フォーム'], ['統合の行のコピー', 'https://togo.example.jp/', 'https://togo.example.jp/contact/', 'フォーム']].forEach((row, i) => row.forEach((v, j) => im.put(i + 2, j + 1, v)));
+  E.run_();
+  release('全ジャンル', 2);
+  E.run_();
+  assert.strictEqual(byName('既存社のコピー')['状況'], '除外');
+  assert.ok(/既存の送付シートに同じ会社：既存の送付ブック／酒井/.test(byName('既存社のコピー')['理由・メモ']), byName('既存社のコピー')['理由・メモ']);
+  assert.strictEqual(byName('統合の行のコピー')['状況'], 'OFZA待ち');
+  assert.ok(ofzaRowOf(byName('統合の行のコピー')['管理ID']) > 0);
+  assert.ok(!ofzaRowOf(byName('既存社のコピー')['管理ID']));
 });
 
 test('マスターに直接入れた行にも重複チェックをして管理ID を付ける', () => {
