@@ -16,24 +16,23 @@
 
 | フォルダ | 中身 | 版 |
 |---|---|---|
-| `hub/` | 統合ブックの Apps Script。使い方は `hub/README.md` | 1.2.0 |
-| `manager/` | 営業オート管理（5つ目の拡張機能）。4つのツールに指示を出す。使い方は `manager/README.md` | 1.1.0 |
-| `list-scraper/` | ① リスト作成（Instagram の列・統合ブックへ直接送る・管理ツールからの補充の依頼） | 4.7.0 |
-| `ofza-tool/` | ② OFZA 照合・送付記録（管理ツールからの「今すぐ照合」） | 1.5.34 |
+| `hub/` | 統合ブックの Apps Script。使い方は `hub/README.md` | 1.3.0 |
+| `manager/` | 営業オート管理（5つ目の拡張機能）。4つのツールに指示を出す。使い方は `manager/README.md` | 1.2.0 |
+| `list-scraper/` | ① リスト作成（Instagram の列・統合ブックへ直接送る・管理ツールからの補充の依頼） | 4.8.0 |
+| `ofza-tool/` | ② OFZA 照合・送付記録（管理ツールからの「今すぐ照合」） | 1.5.35 |
 | `form-sender/` | ③ 問い合わせフォーム・Instagram DM 送信（「送信待ち」の行の本文作成・管理ツールからの指示） | 拡張 1.9.0／Apps Script 1.8.2 |
 | `mail-tool/` | ④ 一括送信ツール（Gmail）（管理ツールからの指示・追撃モード） | 2.5.0 |
 
 ## 入れ方（まとめ）
-1. 統合ブック：新しいスプレッドシートに `hub/Code.gs` を貼り、`setupHub` を実行 → ウェブアプリとしてデプロイ（`hub/README.md`）
+スプレッドシートの連携（各ブックの ID・タブ・合言葉）は初期値で入っています。手で入れるのは、統合ブックのウェブアプリ URL を営業オート管理に1回だけです。
+1. 統合ブック：新しいスプレッドシートに `hub/Code.gs` を貼り、`setupHub` を実行 → ウェブアプリとしてデプロイ（`hub/README.md`）。フォーム送信・一括送信のブックに「統合ブック」タブができます
 2. 4つのツールを、このリポジトリのフォルダに入れ替えて、`chrome://extensions` で再読み込み
 3. フォーム送信ツールの Apps Script を `form-sender/apps-script/Code.gs`（1.8.2）に貼り替えて、デプロイを更新
-4. 一括送信ツールで「I列が承認の行だけ送る」をオン
-5. OFZA ツールの固定モードを、統合ブックの「OFZA確認」タブに向ける（`hub/README.md`）
-6. `manager/` を読み込み、画面で統合ブックの URL と合言葉を入れる
+4. `manager/` を読み込み、画面にウェブアプリ URL を入れて「保存して接続を確かめる」。リスト作成ツールと OFZA 照合ツールのつなぎ先は自動で入ります（一括送信ツールの「I列が承認の行だけ送る」も、指示で動くとき自動でオンにします）
 
 ## テスト
 ```
-node hub/tests/run.js            # 統合ブック（36件）
+node hub/tests/run.js            # 統合ブック（38件）
 node manager/tests/run.js        # 営業オート管理の決まりごと（10件）
 node form-sender/tests/run.js    # フォーム送信ツール（50件）
 node manager/tests/e2e.js 証明書.pem 鍵.pem   # 5つの拡張機能を Chromium に入れた連携の確認（10件・Playwright が必要）

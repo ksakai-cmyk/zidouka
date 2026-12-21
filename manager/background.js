@@ -8,6 +8,10 @@ const REFILL_CHECK_MS = 30 * 60000;     // 補充が要るかは30分ごとに�
 const OFZA_TIMEOUT_MS = 6 * 3600000;    // OFZA 照合を待つのは6時間まで
 const STEP_TIMEOUT_MS = 12 * 3600000;   // 1つのツールの手順を待つのは12時間まで
 
+// 統合ブックの合言葉の初期値（統合ブックの設定タブ・リスト作成ツールと同じ）と、ウェブアプリの URL の初期値
+const DEFAULT_TOKEN = '0fef08a077ff4d76e4f565cd57091c07';
+const DEFAULT_HUB_URL = '';
+
 const get = async (k) => (await chrome.storage.local.get(k))[k];
 const set = (o) => chrome.storage.local.set(o);
 
@@ -20,9 +24,9 @@ async function log(text, warn) {
 // ---------- 統合ブック ----------
 async function hub(body) {
   const s = (await get('mgr_settings')) || {};
-  const url = String(s.hubUrl || '').trim();
+  const url = String(s.hubUrl || DEFAULT_HUB_URL).trim();
   if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/.test(url)) throw new Error('統合ブックのウェブアプリURLを設定してください');
-  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ token: s.hubToken || '' }, body)), redirect: 'follow' });
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ token: s.hubToken || DEFAULT_TOKEN }, body)), redirect: 'follow' });
   const j = await r.json().catch(() => null);
   if (!j) throw new Error(`統合ブックから返事がありません（HTTP ${r.status}）`);
   if (!j.ok) throw new Error(j.error || '統合ブックでエラー');
@@ -50,6 +54,27 @@ async function tool(key, cmd, extra) {
   } catch (e) {
     return { ok: false, error: `${MGR.TOOLS[key].label} に届きません（新しい版に入れ替えて、拡張機能を再読み込みしてください）：${e.message}` };
   }
+}
+
+// 統合ブックにつながったら、リスト作成ツールと OFZA 照合ツールにつなぎ先を配る（変わったときだけ）
+async function syncTools(st) {
+  const s = (await get('mgr_settings')) || {};
+  const url = String(s.hubUrl || DEFAULT_HUB_URL).trim(), token = s.hubToken || DEFAULT_TOKEN;
+  const out = [];
+  const l = await tool('list', 'status');
+  if (l.ok && !l.hubReady) {
+    const r = await tool('list', 'config', { hubUrl: url, hubToken: token });
+    out.push(r.ok ? 'リスト作成ツールに統合ブックのつなぎ先を入れました' : 'リスト作成ツールにつなぎ先を入れられません：' + r.error);
+  }
+  if (st && st.bookId) {
+    const o = await tool('ofza', 'status');
+    if (o.ok && (!o.fixedMode || o.sheet !== 'OFZA確認' || o.spreadsheet !== st.bookId)) {
+      const r = await tool('ofza', 'config', { spreadsheet: st.bookId, sheet: 'OFZA確認', headerRow: 1, dataRow: 2 });
+      out.push(r.ok ? (r.changed ? 'OFZA 照合ツールの固定モードを、統合ブックの「OFZA確認」タブに向けました（前の設定は残してあります）' : '') : 'OFZA 照合ツールの設定を変えられません：' + r.error);
+    }
+  }
+  for (const t of out.filter(Boolean)) await log(t, /られません/.test(t));
+  return out.filter(Boolean);
 }
 
 // ---------- 実行（案件・件数・流し方） ----------
@@ -229,7 +254,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       for (const k of Object.keys(MGR.TOOLS)) out[k] = { found: found[k], status: found[k] && found[k].enabled ? await tool(k, 'status') : null };
       return { ok: true, tools: out };
     }
-    if (m.type === 'hubStatus') return hub({ action: 'status' });
+    if (m.type === 'hubStatus') { const st = await hub({ action: 'status' }); if (m.sync) st.synced = await syncTools(st); return st; }
     if (m.type === 'start') return startJob(m);
     if (m.type === 'stop') return stopJob();
     if (m.type === 'followup') return startFollowup(false);

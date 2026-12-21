@@ -34,15 +34,18 @@ vm.runInContext(fs.readFileSync(path.join(ROOT, 'hub', 'Code.gs'), 'utf8'), G);
 const hub = G.SpreadsheetApp.getActiveSpreadsheet();
 const FORM_ID = 'FORMBOOK_0000000000000000000000000', MAIL_ID = 'MAILBOOK_0000000000000000000000000';
 const fb = new FakeBook(FORM_ID); G.__books[FORM_ID] = fb;
-const fs1 = fb.insertSheet('送信リスト');
-['会社名', 'HP（トップURL）', '電話番号（管理用）', '件名', '本文', '本文作成済み', 'ステータス', '送信日時', '理由（要手動など）', '本文文字数', '③ジャンル指定（任意）', '問い合わせ先指定URL（任意・Instagram可）'].forEach((h, i) => fs1.put(1, i + 1, h));
+const tplF = fb.insertSheet('送信リスト 雛形');
+['会社名', 'HP（トップURL）', '電話番号（管理用）', '件名', '本文', '本文作成済み', 'ステータス', '送信日時', '理由（要手動など）', '本文文字数', '③ジャンル指定（任意）', '問い合わせ先指定URL（任意・Instagram可）'].forEach((h, i) => tplF.put(1, i + 1, h));
 const mb = new FakeBook(MAIL_ID); G.__books[MAIL_ID] = mb;
-const ms = mb.insertSheet('全ジャンル');
-['店舗名', '電話番号', 'HP', 'メールアドレス', '問い合わせフォーム', '特集名', '件名', '本文', '送信承認', '下書き', '送信日時', 'エラー内容', '本文パターン', '状況', '追撃件名', '追撃文', '下書き（追撃）', '急ぎ'].forEach((h, i) => ms.put(2, i + 1, h));
+const zen = mb.insertSheet('全ジャンル');
+['店舗名', '電話番号', 'HP', 'メールアドレス', '問い合わせフォーム', '特集名', '件名', '本文', '送信承認', '下書き', '送信日時', 'エラー内容', '本文パターン', '状況', '追撃件名', '追撃文', '下書き（追撃）', '急ぎ'].forEach((h, i) => zen.put(2, i + 1, h));
 G.setupHub();
 const cfg = hub.getSheetByName('設定');
 const cfgSet = (k, v) => { const keys = cfg.getRange(1, 1, cfg.getLastRow(), 1).getValues(); cfg.put(keys.findIndex((r) => r[0] === k) + 1, 2, v); };
 cfgSet('フォーム送信ブックID', FORM_ID); cfgSet('メール送信ブックID', MAIL_ID); cfgSet('HPからInstagramを探す', 'いいえ'); cfgSet('営業お断りの文面を確認する', 'いいえ');
+// 本物と同じく、初期設定で各ツールのブックに「統合ブック」タブを作る
+assert.strictEqual(G.ensureToolTabs_(G.readCfg_()).length, 2);
+const fs1 = fb.getSheetByName('統合ブック'), ms = mb.getSheetByName('統合ブック');
 const TOKEN = G.readCfg_()['合言葉（ツール連携）'];
 const calls = [];
 const server = https.createServer({ cert: fs.readFileSync(CERT), key: fs.readFileSync(KEY) }, (req, res) => {
@@ -102,11 +105,15 @@ const server = https.createServer({ cert: fs.readFileSync(CERT), key: fs.readFil
 
   await test('画面で統合ブックの URL・合言葉を保存すると、統合ブックとつながる', async () => {
     await page.fill('#hubUrl', `https://script.google.com/macros/s/HUBTEST/exec`);
-    await page.fill('#hubToken', TOKEN);
+    await page.fill('#hubToken', ''); // 空欄＝組み込みの合言葉
     await page.click('#btn-save');
     await until(async () => /つながりました/.test(await page.textContent('#save-msg')), 15000, '接続の確認');
     await until(async () => /全ジャンル/.test(await page.textContent('#ankens')), 15000, '案件の表');
     assert.ok(/上限なし/.test(await page.textContent('#ankens')), 'ストック目標は上限なし');
+    // つながったら、リスト作成ツールと OFZA 照合ツールにつなぎ先が配られる
+    const t = await until(async () => { const r = await send({ type: 'tools' }); return r.tools.list.status.hubReady && r.tools.ofza.status.fixedMode && r.tools.ofza.status.sheet === 'OFZA確認' && r; }, 15000, 'つなぎ先の配布');
+    assert.strictEqual(t.tools.ofza.status.spreadsheet, 'HUB', 'OFZA の固定モードが統合ブックを向く');
+    assert.ok(/リスト作成ツールに統合ブックのつなぎ先を入れました/.test(await page.textContent('#save-msg')), await page.textContent('#save-msg'));
   });
 
   await test('リスト作成ツールから送った形で取り込み、重複は外す', async () => {
@@ -141,7 +148,7 @@ const server = https.createServer({ cert: fs.readFileSync(CERT), key: fs.readFil
     assert.strictEqual(n, 3, 'フォーム送信ツールのタブに3社');
     assert.ok(job.steps[0] && job.steps[0].tool === 'form' && job.steps[0].cmd === 'composeThenSend' && job.steps[0].startedAt, JSON.stringify(job.steps));
     const logs = await page.evaluate(() => chrome.storage.local.get('mgr_log').then((x) => x.mgr_log.map((l) => l.text)));
-    assert.ok(logs.some((t) => /フォーム・DM 送信「送信リスト」の本文作成 → 送信を(始めました|始められません)/.test(t)), logs.slice(0, 6).join(' / '));
+    assert.ok(logs.some((t) => /フォーム・DM 送信「統合ブック」の本文作成 → 送信を(始めました|始められません)/.test(t)), logs.slice(0, 6).join(' / '));
   });
 
   await test('止めると、フォーム送信ツールにも止める指示が届く', async () => {
@@ -166,9 +173,9 @@ const server = https.createServer({ cert: fs.readFileSync(CERT), key: fs.readFil
     assert.strictEqual(ms.cell(3, 16), 'テスト4社\n佐藤様\n先日の件です');
     for (let i = 0; i < 2; i++) { await page.evaluate(() => chrome.alarms.create('mgr-tick', { when: Date.now() + 10, periodInMinutes: 1 })); await sleep(2500); }
     const ctl = await until(() => ctx.pages().find((p) => /control\.html/.test(p.url())), 10000, '一括送信ツールの操作画面');
-    await until(async () => /追撃の送付を始めます|対象シート「全ジャンル」が選択肢にありません/.test(await ctl.textContent('body').catch(() => '')), 15000, '一括送信ツールのログ');
+    await until(async () => /追撃の送付を始めます|対象シート「統合ブック」が選択肢にありません/.test(await ctl.textContent('body').catch(() => '')), 15000, '一括送信ツールのログ');
     const logs = await page.evaluate(() => chrome.storage.local.get('mgr_log').then((x) => x.mgr_log.map((l) => l.text)));
-    assert.ok(logs.some((t) => /メール送信「全ジャンル」の追撃メールの送付を始めました/.test(t)), logs.slice(0, 6).join(' / '));
+    assert.ok(logs.some((t) => /メール送信「統合ブック」の追撃メールの送付を始めました/.test(t)), logs.slice(0, 6).join(' / '));
   });
 
   await test('補充：リスト作成ツールに頼むと、リスト作成ツールの画面が開き、依頼が残る', async () => {

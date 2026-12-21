@@ -14,7 +14,7 @@
  *  - 「送付を止める」を「はい」にすると、配る処理だけをすぐ止める（結果の回収は続ける）
  *  - 1日の配布上限、1回の処理件数、1回の実行時間（4分半）で打ち切り、続きは次の回にする
  */
-var HUB_VERSION = '1.2.0';
+var HUB_VERSION = '1.3.0';
 
 var SH = { dash: 'ダッシュボード', master: 'マスター', imp: '取込', ofza: 'OFZA確認', anken: '案件', cfg: '設定', log: '実行ログ' };
 
@@ -50,11 +50,11 @@ var CFG_DEFAULTS = [
   ['フォームで営業禁止が出たら', '要確認にして止める', '「要確認にして止める」か「次の手段へ進む」'],
   ['既定の案件', '', '取込タブの B1 も案件の列も空のときに使う案件名（空なら案件なし＝この設定タブの値で送ります）'],
   ['フォーム送信ブックID', '1KJFTzmvtEW48DNmOrPW__nkd33eybEFEtqRbEMS4NIE', 'フォーム送信ツールの管理スプレッドシートの ID（URL でも可）'],
-  ['フォーム送信タブ', '送信リスト', 'フォームの行を足すタブ（案件タブで案件ごとに変えられます）'],
-  ['DM送信タブ', '送信リスト', 'Instagram DM の行を足すタブ（フォームと同じでも可）'],
+  ['フォーム送信タブ', '統合ブック', 'フォームの行を足すタブ（初期設定で「送信リスト 雛形」から作ります。案件タブで案件ごとに変えられます）'],
+  ['DM送信タブ', '統合ブック', 'Instagram DM の行を足すタブ（フォームと同じでも可）'],
   ['メール送信ブックID', '13XwFJTzjz_6__LyJYGr1arJgTWiHQ8-hkHlwNKrB8wE', '一括送信ツールの管理シートの ID（URL でも可）'],
-  ['メール送信シート', '全ジャンル', 'メールの行を足す案件シート（案件タブで案件ごとに変えられます）'],
-  ['合言葉（ツール連携）', '', 'リスト作成ツールから直接送るときの合言葉（初期設定で自動で作ります）'],
+  ['メール送信シート', '統合ブック', 'メールの行を足す案件シート（初期設定で「全ジャンル」の見出しから作ります。案件タブで案件ごとに変えられます）'],
+  ['合言葉（ツール連携）', '0fef08a077ff4d76e4f565cd57091c07', '営業オート管理・リスト作成ツールと同じ合言葉（初期値が組み込み済み。変えたときは営業オート管理の「つなぎ先」も変える）'],
   ['最終実行', '', '（自動で書きます）']
 ];
 
@@ -144,7 +144,7 @@ function setupHub() {
   var ak = sheet_(ss, SH.anken);
   if (!String(ak.getRange(1, 1).getValue()).trim()) {
     ak.getRange(1, 1, 1, ANKEN_HEADERS.length).setValues([ANKEN_HEADERS]).setFontWeight('bold').setBackground('#e8eaed');
-    ak.getRange(2, 1, 1, ANKEN_HEADERS.length).setValues([['全ジャンル', 'フォーム,メール,DM', '', '送信リスト', '送信リスト', '全ジャンル', '', '', '', '例：手段の順番を「メール」だけにすると、メールだけで送ります']]);
+    ak.getRange(2, 1, 1, ANKEN_HEADERS.length).setValues([['全ジャンル', 'フォーム,メール,DM', '', '統合ブック', '統合ブック', '統合ブック', '', '', '', '例：手段の順番を「メール」だけにすると、メールだけで送ります']]);
     ak.getRange(1, 2).setNote('この案件で使う手段と順番。フォーム・メール・DM をカンマ区切りで（例：メール／フォーム,メール）');
     ak.getRange(1, 3).setNote('空なら設定タブの「送り方」。「送れなかった時だけ次へ」か「すべての手段を順に」');
     ak.setFrozenRows(1);
@@ -170,7 +170,9 @@ function setupHub() {
   setupDash_(ss);
   // 合言葉
   var cfgNow = readCfg_();
-  if (!String(cfgNow['合言葉（ツール連携）'] || '').trim()) setCfg_('合言葉（ツール連携）', Utilities.getUuid().replace(/-/g, ''));
+  if (!String(cfgNow['合言葉（ツール連携）'] || '').trim()) setCfg_('合言葉（ツール連携）', CFG_DEFAULTS.filter(function (d) { return d[0] === '合言葉（ツール連携）'; })[0][1]);
+  // フォーム送信・一括送信のブックに、統合ブック用のタブを作る（無いときだけ。ある行には触らない）
+  try { ensureToolTabs_(readCfg_()); } catch (e) { log_('エラー', '各ツールのタブを作れません：' + e); }
   // 実行ログ
   var lg = sheet_(ss, SH.log);
   if (!String(lg.getRange(1, 1).getValue()).trim()) lg.getRange(1, 1, 1, 3).setValues([['日時', '種類', '内容']]).setFontWeight('bold');
@@ -538,7 +540,8 @@ function api_(p) {
     if (p.action === 'status') {
       var mt = masterTable_();
       var ctx = { cfg: cfg };
-      return { ok: true, version: HUB_VERSION, modes: MODES, sheets: sheetsFor_(ctx, 'すべて'), stopped: yes_(cfg['送付を止める（一括停止）']), ankens: countsByAnken_(mt, ctx).map(function (x) { return { name: x.name, stock: x.counts['ストック'], prepared: x.counts['準備済み'], waiting: x.counts['OFZA待ち'], sending: x.counts['送付中'], done: x.counts['完了'], target: x.target, shortage: x.shortage, followupDue: x.followupDue, sheets: sheetsFor_(ctx, x.name === '（案件なし）' ? '' : x.name) }; }) };
+      var ss0 = SpreadsheetApp.getActiveSpreadsheet();
+      return { ok: true, version: HUB_VERSION, bookId: ss0.getId(), bookUrl: ss0.getUrl ? ss0.getUrl() : '', modes: MODES, sheets: sheetsFor_(ctx, 'すべて'), stopped: yes_(cfg['送付を止める（一括停止）']), ankens: countsByAnken_(mt, ctx).map(function (x) { return { name: x.name, stock: x.counts['ストック'], prepared: x.counts['準備済み'], waiting: x.counts['OFZA待ち'], sending: x.counts['送付中'], done: x.counts['完了'], target: x.target, shortage: x.shortage, followupDue: x.followupDue, sheets: sheetsFor_(ctx, x.name === '（案件なし）' ? '' : x.name) }; }) };
     }
     // 管理ツールから：案件・件数・流し方を指定して流す（ダッシュボードの「実行する」と同じ）
     if (p.action === 'release') {
@@ -1095,6 +1098,49 @@ function mailTool_(bookId, tab) {
     }
   };
 }
+
+/* ================================================================ 各ツールのブックに統合ブック用のタブを作る */
+
+// フォーム送信ブック：「送信リスト 雛形」の見出しで新しいタブを作る（1行目見出し・F列チェックボックス）
+// 一括送信ブック：「全ジャンル」の1・2行目（説明と見出し）で新しいシートを作る（行のデータは写さない）
+function ensureToolTabs_(cfg) {
+  var out = [];
+  var fid = bookId_(cfg['フォーム送信ブックID']);
+  [String(cfg['フォーム送信タブ'] || '').trim(), String(cfg['DM送信タブ'] || '').trim()].filter(function (t, i, a) { return t && a.indexOf(t) === i; }).forEach(function (tab) {
+    if (!fid) return;
+    var book = SpreadsheetApp.openById(fid);
+    if (book.getSheetByName(tab)) return;
+    var tpl = book.getSheetByName('送信リスト 雛形');
+    var head = tpl ? tpl.getRange(1, 1, 1, 12).getDisplayValues()[0] : FORM_HEADERS;
+    if (String(head[0] || '').trim() === '') head[0] = '会社名';
+    var sh = book.insertSheet(tab);
+    sh.getRange(1, 1, 1, 12).setValues([head.slice(0, 12)]).setFontWeight('bold');
+    sh.getRange(1, FORM.hubId).setValue(HUB_ID_HEADER).setFontWeight('bold');
+    sh.getRange(2, FORM.ready, 999, 1).insertCheckboxes();
+    sh.setFrozenRows(1);
+    out.push('フォーム送信ブックにタブ「' + tab + '」を作りました');
+  });
+  var mid = bookId_(cfg['メール送信ブックID']);
+  var mtab = String(cfg['メール送信シート'] || '').trim();
+  if (mid && mtab) {
+    var mb = SpreadsheetApp.openById(mid);
+    if (!mb.getSheetByName(mtab)) {
+      var src = mb.getSheetByName('全ジャンル');
+      var top = src ? src.getRange(1, 1, 2, 18).getDisplayValues() : [[''].concat(new Array(17).fill('')), MAIL_HEADERS];
+      var ms = mb.insertSheet(mtab);
+      ms.getRange(1, 1, 2, 18).setValues(top);
+      ms.getRange(MAIL.headerRow, 1, 1, 18).setFontWeight('bold');
+      ms.getRange(MAIL.headerRow, MAIL.hubId).setValue(HUB_ID_HEADER).setFontWeight('bold');
+      ms.getRange(MAIL.dataRow, 18, 998, 1).insertCheckboxes();
+      ms.setFrozenRows(2);
+      out.push('一括送信ブックにシート「' + mtab + '」を作りました');
+    }
+  }
+  out.forEach(function (t) { log_('初期設定', t); });
+  return out;
+}
+var FORM_HEADERS = ['会社名', 'HP（トップURL）', '電話番号（管理用）', '件名', '本文', '本文作成済み', 'ステータス', '送信日時', '理由（要手動など）', '本文文字数', '③ジャンル指定（任意）', '問い合わせ先指定URL（任意・Instagram可）'];
+var MAIL_HEADERS = ['店舗名', '電話番号', 'HP', 'メールアドレス', '問い合わせフォーム', '特集名', '件名', '本文', '送信承認', '下書き', '送信日時', 'エラー内容', '本文パターン', '状況', '追撃件名', '追撃文', '下書き（追撃）', '急ぎ'];
 
 /* ================================================================ メールの追撃 */
 

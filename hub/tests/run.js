@@ -148,8 +148,10 @@ test('初期設定でタブができる', () => {
   const set = (k, v) => { const i = keys.findIndex((r) => r[0] === k); cfgSh.put(i + 1, 2, v); };
   set('フォーム送信ブックID', 'https://docs.google.com/spreadsheets/d/' + FORM_ID + '/edit');
   set('メール送信ブックID', MAIL_ID);
+  set('フォーム送信タブ', '送信リスト'); set('DM送信タブ', '送信リスト'); set('メール送信シート', '全ジャンル');
   // 案件タブにメールだけの案件を足す
   const ak = hub.getSheetByName('案件');
+  ['送信リスト', '送信リスト', '全ジャンル'].forEach((v, i) => ak.put(2, 4 + i, v));
   ['メール案件', 'メール', '', '', '', 'メール専用案件', ''].forEach((v, i) => ak.put(3, i + 1, v));
 });
 
@@ -472,6 +474,31 @@ test('メールを送った行に追撃の日を入れる（する／しない�
   assert.strictEqual(byName('B社')['追撃'], 'しない');
   assert.strictEqual(ms.cell(rb, 14), '');
   cfgSet('メールの追撃', 'する');
+});
+
+test('初期設定で、フォーム送信・一括送信のブックに「統合ブック」タブを作る（ある行には触らない）', () => {
+  const f2 = new FakeBook('FORM2_000000000000000000000000000'); E.__books[f2.id] = f2;
+  const tpl = f2.insertSheet('送信リスト 雛形');
+  ['会社名', 'HP（トップURL）', '電話番号（管理用）', '件名', '本文', '本文作成済み', 'ステータス', '送信日時', '理由（要手動など）', '本文文字数', '', '問い合わせ先指定URL（任意・Instagram可）'].forEach((h, i) => tpl.put(1, i + 1, h));
+  const m2 = new FakeBook('MAIL2_000000000000000000000000000'); E.__books[m2.id] = m2;
+  const zen = m2.insertSheet('全ジャンル'); zen.put(1, 1, '説明'); ms.getRange(2, 1, 1, 18).getValues()[0].forEach((h, i) => zen.put(2, i + 1, h)); zen.put(3, 1, '既存の店');
+  const cfg = Object.assign(E.readCfg_(), { 'フォーム送信ブックID': f2.id, 'メール送信ブックID': m2.id, 'フォーム送信タブ': '統合ブック', 'DM送信タブ': '統合ブック', 'メール送信シート': '統合ブック' });
+  const out = E.ensureToolTabs_(cfg);
+  assert.strictEqual(out.length, 2, out.join(' / '));
+  const ft = f2.getSheetByName('統合ブック'), mt = m2.getSheetByName('統合ブック');
+  assert.strictEqual(ft.cell(1, 1), '会社名'); assert.strictEqual(ft.cell(1, 13), '管理ID（統合ブック）'); assert.strictEqual(ft.cell(2, 6), false);
+  assert.strictEqual(mt.cell(2, 1), '店舗名'); assert.strictEqual(mt.cell(2, 19), '管理ID（統合ブック）'); assert.ok(!mt.cell(3, 1), '既存の行は写さない');
+  const ctx = { cfg, t0: Date.now(), fetches: 0 };
+  assert.ok(E.toolFor_(ctx, 'フォーム', ''), 'フォームのタブとして使える');
+  assert.ok(E.toolFor_(ctx, 'メール', ''), 'メールのシートとして使える');
+  assert.strictEqual(E.ensureToolTabs_(cfg).length, 0, '2回目は作らない');
+});
+
+test('合言葉は初期値が組み込み済み（営業オート管理・リスト作成ツールと同じ）', () => {
+  const tok = tokenOf();
+  assert.ok(/^[0-9a-f]{32}$/.test(tok));
+  const fs = require('fs'), path = require('path');
+  ['manager/background.js', 'list-scraper/background.js'].forEach((f) => assert.ok(fs.readFileSync(path.join(__dirname, '..', '..', f), 'utf8').includes(tok), f));
 });
 
 console.log(`\n${pass} 件 OK / ${fail} 件 NG`);

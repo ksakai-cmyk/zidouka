@@ -78,9 +78,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('btn-save').onclick = async () => {
     await saveSettings();
     $('save-msg').textContent = '確かめています…';
-    const r = await send({ type: 'hubStatus' }).catch((e) => ({ ok: false, error: e.message }));
-    $('save-msg').textContent = r && r.ok ? `つながりました（統合ブック v${r.version}）` : '接続できません：' + (r && r.error);
-    if (r && r.ok) loadHub();
+    const r = await send({ type: 'hubStatus', sync: true }).catch((e) => ({ ok: false, error: e.message }));
+    $('save-msg').textContent = r && r.ok ? `つながりました（統合ブック v${r.version}）${(r.synced || []).length ? '。' + r.synced.join('。') : ''}` : '接続できません：' + (r && r.error);
+    if (r && r.ok) { loadHub(); loadTools(); }
   };
   $('autoRefill').onchange = saveSettings;
   $('autoFollowup').onchange = saveSettings;
