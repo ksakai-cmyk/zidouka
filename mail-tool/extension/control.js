@@ -109,7 +109,9 @@ async function apiPost(action, payload) {
   if (!json.ok) throw new Error(json.error || 'シート連携でエラー');
   return json;
 }
-const approvalParam = () => ({ requireApproval: settings().requireApproval ? '1' : '' });
+// 統合ブックのタブは、統合ブックが「承認」を入れた行（OFZA に記載できた会社）だけを送る。設定のチェックに関係なく必ず承認を見る
+const HUB_TAB = '統合ブック';
+const approvalParam = () => ({ requireApproval: settings().requireApproval || settings().sheet === HUB_TAB ? '1' : '' });
 
 // 担当・対象シートの一覧を読み込んで選択肢にする
 async function loadConfig() {
