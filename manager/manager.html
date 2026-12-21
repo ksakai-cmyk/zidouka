@@ -46,6 +46,7 @@
       <label>リスト<select id="list"><option>すべて</option></select></label>
       <label style="max-width:140px">件数<input type="number" id="count" min="1" value="500" list="counts"><datalist id="counts"><option value="50"><option value="100"><option value="300"><option value="500"><option value="1000"><option value="2000"></datalist></label>
       <label style="flex:2">流し方<select id="mode"></select></label>
+      <label style="max-width:120px">順番<select id="order"><option>古い順</option><option>新しい順</option></select></label>
       <div><button class="pri" id="btn-start" type="button">実行</button> <button class="danger" id="btn-stop" type="button">止める</button></div>
     </div>
     <div class="mut" id="mode-note" style="margin-top:6px"></div>
@@ -106,6 +107,11 @@
   <div class="card">
     <h2>記録</h2>
     <ul id="log"></ul>
+    <details id="dbg" style="margin-top:10px"><summary>デバッグ情報（統合ブック・ツールへの指示と返事を細かく記録）</summary>
+      <p class="note">不具合のときは「コピー」して、そのまま貼り付けて送ってください。合言葉は入りません。</p>
+      <button type="button" id="btn-dbgCopy">コピー</button> <button type="button" id="btn-dbgSave">ファイルに保存</button> <button type="button" id="btn-dbgClear">消す</button> <span id="dbgMsg" class="note"></span>
+      <pre id="dbgPre" style="max-height:300px;overflow:auto;font-size:11px;white-space:pre-wrap"></pre>
+    </details>
   </div>
 
   <div class="card">

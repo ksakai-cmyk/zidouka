@@ -7,7 +7,9 @@ const fmt = (t) => { const d = new Date(t); const p = (n) => String(n).padStart(
 const NOTE = {
   'OFZA〜送付まで（一括）': '未対応の古い順に件数分を、OFZA 照合 → 振り分け → 本文作成 → OFZA に送付を記載 → 記載できた会社だけ送付まで続けて進めます。',
   'OFZA〜本文作成まで（送付は待つ）': '空き時間用：OFZA 照合と本文作成までを済ませ、送らずに待ちます（OFZA には記載しません。NG・お断りは除外）。あとで「準備済みを送付」で送ります。',
-  '準備済みを送付': '本文作成まで済ませてある会社を、古い順に件数分だけ OFZA に送付を記載し、記載できた会社だけ送ります。',
+  '準備済みを送付': '本文作成まで済ませてある会社を、件数分だけ OFZA に送付を記載し、記載できた会社だけ送ります。',
+  'OFZAに記載のみ（送付は待つ）': '本文ができている会社を、件数分だけ OFZA に送付を記載します（記載済み＝送付許可）。送るのは「記載済みを送付」で。',
+  '記載済みを送付': 'OFZA に記載済み（送付許可）で待っている会社を、件数分だけ送ります。',
 };
 
 // 案件ごとの段階（統合ブックの「段階」と同じ名前。古い統合ブックなら前の数え方で出す）
@@ -125,7 +127,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const count = Math.floor(Number($('count').value) || 0);
     if (count < 1) { alertMsg('件数を入れてください'); return; }
     $('btn-start').disabled = true;
-    const r = await send({ type: 'start', anken: $('anken').value, list: $('list').value, count, mode: $('mode').value }).catch((e) => ({ ok: false, error: e.message }));
+    const r = await send({ type: 'start', anken: $('anken').value, list: $('list').value, count, mode: $('mode').value, order: $('order').value }).catch((e) => ({ ok: false, error: e.message }));
     if (!r || !r.ok) alertMsg('始められません：' + (r && r.error));
     renderJob(); loadHub();
   };
@@ -196,3 +198,28 @@ document.addEventListener('DOMContentLoaded', async () => {
 // alert は使わず、記録の先頭に出す（画面が止まらないように）
 
 function alertMsg(t) { $('job').innerHTML = `<div class="warn">${esc(t)}</div>` + $('job').innerHTML; }
+
+// ---------- デバッグ情報 ----------
+async function dbgText() {
+  const { mgr_debug: d, mgr_job: job, mgr_log: logs } = await chrome.storage.local.get(['mgr_debug', 'mgr_job', 'mgr_log']);
+  const t = (x) => new Date(x).toLocaleString('ja-JP');
+  const lines = ['営業オート管理 デバッグ情報 ' + t(Date.now()) + '　v' + chrome.runtime.getManifest().version, '', '■ いまの指示', JSON.stringify(job || null, null, 1), '', '■ 記録（新しい順・50件）'];
+  (logs || []).slice(0, 50).forEach((l) => lines.push(t(l.at) + (l.warn ? ' ！' : '　') + l.text));
+  lines.push('', '■ 統合ブック・ツールへの指示と返事（新しい順）');
+  (d || []).slice().reverse().forEach((e) => lines.push(t(e.at) + ' [' + e.kind + '] ' + JSON.stringify(e.data).slice(0, 1500)));
+  return lines.join('\n');
+}
+document.addEventListener('DOMContentLoaded', () => {
+  const box = document.getElementById('dbg');
+  if (!box) return;
+  box.addEventListener('toggle', async () => { if (box.open) document.getElementById('dbgPre').textContent = (await dbgText()).slice(0, 200000); });
+  document.getElementById('btn-dbgCopy').onclick = async () => { await navigator.clipboard.writeText(await dbgText()); document.getElementById('dbgMsg').textContent = 'コピーしました'; };
+  document.getElementById('btn-dbgSave').onclick = async () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([await dbgText()], { type: 'text/plain' }));
+    a.download = 'eigyo-auto-debug-' + new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '') + '.txt';
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    document.getElementById('dbgMsg').textContent = '保存しました';
+  };
+  document.getElementById('btn-dbgClear').onclick = async () => { await chrome.storage.local.set({ mgr_debug: [] }); document.getElementById('dbgPre').textContent = ''; document.getElementById('dbgMsg').textContent = '消しました'; };
+});

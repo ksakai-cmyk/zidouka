@@ -16,6 +16,14 @@ const DEFAULT_HUB_URL = (self.MGR_CONFIG && self.MGR_CONFIG.hubUrl) || '';
 const get = async (k) => (await chrome.storage.local.get(k))[k];
 const set = (o) => chrome.storage.local.set(o);
 
+// デバッグ用の詳細な記録（統合ブック・ツールへの指示と返事、かかった時間）。画面の「デバッグ情報」でコピー・保存できる
+const DEBUG_MAX = 3000;
+async function dbg(kind, data) {
+  const list = (await get('mgr_debug')) || [];
+  list.push({ at: Date.now(), kind, data });
+  await set({ mgr_debug: list.slice(-DEBUG_MAX) });
+}
+
 async function log(text, warn) {
   const logs = (await get('mgr_log')) || [];
   logs.unshift({ at: Date.now(), text: String(text), warn: !!warn });
@@ -27,8 +35,14 @@ async function hub(body) {
   const s = (await get('mgr_settings')) || {};
   const url = String(s.hubUrl || DEFAULT_HUB_URL).trim();
   if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/.test(url)) throw new Error('統合ブックのウェブアプリURLを設定してください');
-  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ token: s.hubToken || DEFAULT_TOKEN }, body)), redirect: 'follow' });
-  const j = await r.json().catch(() => null);
+  const t0 = Date.now();
+  const short = (x) => { const o = Object.assign({}, x); if (Array.isArray(o.rows)) o.rows = o.rows.length + '行'; if (Array.isArray(o.items)) o.items = o.items.length + '件'; return o; };
+  let r, j;
+  try {
+    r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ token: s.hubToken || DEFAULT_TOKEN }, body)), redirect: 'follow' });
+    j = await r.json().catch(() => null);
+  } catch (e) { await dbg('hub', { req: short(body), ms: Date.now() - t0, error: String(e && e.message || e) }); throw e; }
+  await dbg('hub', { req: short(body), ms: Date.now() - t0, http: r.status, ok: j && j.ok, result: j && (j.result || j.error), released: j && j.released });
   if (!j) throw new Error(`統合ブックから返事がありません（HTTP ${r.status}）`);
   if (!j.ok) throw new Error(j.error || '統合ブックでエラー');
   return j;
@@ -55,7 +69,9 @@ async function tool(key, cmd, extra) {
   // 同じ名前が複数入っていても、窓口のある（新しい版の）ものに届くまで順に試す
   for (const e of c) {
     try {
+      const t0 = Date.now();
       const r = await chrome.runtime.sendMessage(e.id, Object.assign({ cmd }, extra || {}));
+      if (cmd !== 'status' && cmd !== 'drafts') await dbg('tool', { tool: key, cmd, extra, ms: Date.now() - t0, reply: r });
       if (r) return r;
       last = '返事がありません';
     } catch (err) { last = err.message; }
@@ -89,21 +105,21 @@ async function syncTools(st) {
 }
 
 // ---------- 実行（案件・件数・流し方） ----------
-async function startJob({ anken, list, count, mode }) {
+async function startJob({ anken, list, count, mode, order }) {
   const cur = await get('mgr_job');
   if (cur && cur.phase !== 'done') return { ok: false, error: '実行中の指示があります。終わるか「止める」を押してから始めてください' };
   const kind = MGR.KIND[mode];
   if (!kind) return { ok: false, error: '流し方を選んでください' };
   let r;
-  try { r = await hub({ action: 'release', anken, list: list || 'すべて', count, mode }); }
+  try { r = await hub({ action: 'release', anken, list: list || 'すべて', count, mode, order: order || '古い順' }); }
   catch (e) { await log('実行できません：' + e.message, true); return { ok: false, error: e.message }; }
   await log(`統合ブック：${r.result}`);
   // 1件も流れなかったら、ツールは動かさない（「終わりました」と出て何もしていない、を防ぐ）
   if (r.released === 0) return { ok: false, error: '流せる会社が 0件でした：' + r.result };
   const job = { anken, list: list && list !== 'すべて' ? list : '', count, mode, kind, sheets: r.sheets || {}, startedAt: Date.now(), round: 0, dispatched: false,
-    phase: kind === 'send' ? 'tools' : 'ofza', steps: [], i: 0, ofzaSince: Date.now() };
-  if (job.phase === 'tools') job.steps = MGR.buildSteps('send', job.sheets);
-  await set({ mgr_job: job });
+    phase: kind === 'all' || kind === 'prep' ? 'ofza' : 'tools', steps: [], i: 0, ofzaSince: Date.now() };
+  if (job.phase === 'tools') job.steps = MGR.buildSteps(kind, job.sheets);
+  await set({ mgr_job: job, mgr_watch: null });
   if (job.phase === 'ofza') {
     const o = await tool('ofza', 'runNow');
     await log(o.ok ? 'OFZA 照合：残りがなくなるまで照合を始めました' : 'OFZA 照合を始められません：' + o.error, !o.ok);
@@ -189,10 +205,31 @@ async function afterRecord(rec) {
   await hubRun(null);
 }
 
+// 見張り：30分たっても進み具合が変わらなければ知らせる（その後も30分ごと）
+const STALL_MS = 30 * 60000;
+async function watch(job, now) {
+  let st = null;
+  try { st = await hub({ action: 'status' }); } catch (e) { st = null; }
+  const a = st ? (st.ankens || []).filter((x) => job.anken === 'すべて' || x.name === job.anken).map((x) => x.stages || {}) : 'つながらない';
+  const sig = JSON.stringify([job.phase, job.i, job.round, a]);
+  const w = MGR.stalled(await get('mgr_watch'), sig, now, STALL_MS);
+  if (w.stalled && (!w.notifiedAt || now - w.notifiedAt > STALL_MS)) {
+    const step = job.steps && job.steps[job.i];
+    const where = job.phase === 'ofza' ? 'OFZA 照合' : step ? `${MGR.TOOLS[step.tool].label}「${step.sheet}」の${MGR.CMD_LABEL[step.cmd]}` : '次の手順';
+    const msg = `${Math.round((now - w.since) / 60000)}分、進んでいません（${where}）。PC のスリープ・ログイン切れ・ツールの画面が閉じていないか確かめてください`;
+    await log(msg, true);
+    await dbg('watch', { msg, sig });
+    chrome.notifications.create({ type: 'basic', iconUrl: 'icons/icon48.png', title: '営業オート管理：止まっていませんか', message: msg });
+    w.notifiedAt = now;
+  }
+  await set({ mgr_watch: w });
+}
+
 async function tickJob() {
   const job = await get('mgr_job');
   if (!job || job.phase === 'done') return;
   const now = Date.now();
+  await watch(job, now).catch(() => {});
   if (job.phase === 'ofza') {
     await hubRun(job);
     const st = await hub({ action: 'status' });
@@ -212,7 +249,7 @@ async function tickJob() {
     const step = job.steps[job.i];
     if (!step) {
       // 送れなかった会社が次の手段（メール・DM）に回ったら、もう一巡する（最大3巡）
-      if (job.kind !== 'prep' && job.kind !== 'followup' && job.dispatched && job.round < 3) {
+      if (!['prep', 'followup', 'record'].includes(job.kind) && job.dispatched && job.round < 3) {
         job.round++; job.dispatched = false; job.steps = MGR.buildSteps('all', job.sheets); job.i = 0;
         await log(`次の手段に回った会社があるので、もう一巡します（${job.round}巡目）`);
         await set({ mgr_job: job });

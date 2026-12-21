@@ -43,8 +43,9 @@ var MGR = (function () {
   }
 
   // 統合ブックの流し方（統合ブックの MODES と同じ文字）
-  const MODES = ['OFZA〜送付まで（一括）', 'OFZA〜本文作成まで（送付は待つ）', '準備済みを送付'];
-  const KIND = { [MODES[0]]: 'all', [MODES[1]]: 'prep', [MODES[2]]: 'send' };
+  const MODES = ['OFZA〜送付まで（一括）', 'OFZA〜本文作成まで（送付は待つ）', '準備済みを送付', 'OFZAに記載のみ（送付は待つ）', '記載済みを送付'];
+  const KIND = { [MODES[0]]: 'all', [MODES[1]]: 'prep', [MODES[2]]: 'send', [MODES[3]]: 'record', [MODES[4]]: 'sendonly' };
+  const ORDERS = ['古い順', '新しい順'];
   const CMD_LABEL = { composeThenSend: '本文作成 → 送信', both: '本文作成 → 送付', compose: '本文作成', send: '送信', dm: 'Instagram DM（入力のみ・送信は人が押す）', followup: '追撃メールの送付', record: 'OFZA への送付の記載' };
 
   // 各ツールにやってもらう順番
@@ -59,7 +60,8 @@ var MGR = (function () {
       uniq(sheets.mail).forEach((sheet) => steps.push({ tool: 'mail', cmd: 'compose', sheet }));
     }
     if (kind === 'prep') return steps;
-    steps.push({ tool: 'ofza', cmd: 'record', sheet: '統合ブック' });
+    if (kind !== 'sendonly') steps.push({ tool: 'ofza', cmd: 'record', sheet: '統合ブック' });
+    if (kind === 'record') return steps;
     uniq(sheets.form).forEach((sheet) => steps.push({ tool: 'form', cmd: 'send', sheet }));
     uniq(sheets.mail).forEach((sheet) => steps.push({ tool: 'mail', cmd: 'send', sheet }));
     // Instagram DM は「入力のみ」（送信ボタンは人が押す）なので、始めるだけで終わりを待たない
@@ -95,6 +97,12 @@ var MGR = (function () {
     return true;
   }
 
+  // 見張り：進み具合（統合ブックの段階の件数と、いまの手順）が変わらないまま limitMs たったら true
+  function stalled(prev, sig, now, limitMs) {
+    if (!prev || prev.sig !== sig) return { sig, since: now, stalled: false };
+    return { sig, since: prev.since, stalled: now - prev.since > limitMs, notifiedAt: prev.notifiedAt };
+  }
+
   // 統合ブックの件数から、対象の案件の合計
   function sumOf(ankens, anken, key) {
     return (ankens || []).filter((a) => !anken || anken === 'すべて' || a.name === anken).reduce((n, a) => n + (Number(a[key]) || 0), 0);
@@ -107,6 +115,6 @@ var MGR = (function () {
     return list[0] || null;
   }
 
-  return { TOOLS, MODES, KIND, CMD_LABEL, buildSteps, followupSteps, followupTime, stepDone, sumOf, refillTarget, cmpVer, pickTools, parseTable };
+  return { TOOLS, MODES, KIND, ORDERS, stalled, CMD_LABEL, buildSteps, followupSteps, followupTime, stepDone, sumOf, refillTarget, cmpVer, pickTools, parseTable };
 })();
 if (typeof module !== 'undefined') module.exports = MGR;

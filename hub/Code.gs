@@ -14,7 +14,7 @@
  *  - 「送付を止める」を「はい」にすると、配る処理だけをすぐ止める（結果の回収は続ける）
  *  - 1日の配布上限、1回の処理件数、1回の実行時間（4分半）で打ち切り、続きは次の回にする
  */
-var HUB_VERSION = '1.6.1';
+var HUB_VERSION = '1.7.0';
 
 var SH = { dash: 'ダッシュボード', master: 'マスター', imp: '取込', dup: '重複・除外', ofza: 'OFZA確認', anken: '案件', cfg: '設定', log: '実行ログ', exist: '既存送付の索引' };
 // リストのタブ：名前が「リスト：」で始まるタブに、リストを見出しごと貼る（例：リスト：美容 / リスト：飲食）
@@ -140,7 +140,51 @@ var RESULT_OK = ['送信済み', '要確認', '下書き'];   // 下書き＝Gma
 var RESULT_NG = ['フォームなし', '要手動', '送信失敗', 'スキップ', '重複', 'DM不可'];
 var PENDING = ['予定', '配布済み', '送付待ち', '処理中', '送信中', ''];
 var HOLD = '送信待ち';            // 「OFZA〜本文作成まで」で流した行。本文は作るが、送らずに待つ（フォーム送信ツールの G 列）
-var MODES = ['OFZA〜送付まで（一括）', 'OFZA〜本文作成まで（送付は待つ）', '準備済みを送付'];
+var MODES = ['OFZA〜送付まで（一括）', 'OFZA〜本文作成まで（送付は待つ）', '準備済みを送付', 'OFZAに記載のみ（送付は待つ）', '記載済みを送付'];
+var ORDERS = ['古い順', '新しい順'];
+// 流し方 → どう流すか
+function releaseByMode_(mt, ctx, mode, anken, n, list, order) {
+  LAST_RELEASED = 0;
+  if (mode === MODES[2]) return releasePrepared_(mt, ctx, anken, n, list, order);
+  if (mode === MODES[3]) return markForRecord_(mt, anken, n, list, order);
+  if (mode === MODES[4]) return sendRecorded_(mt, ctx, anken, n, list, order);
+  return releaseStock_(mt, anken, n, mode === MODES[1] ? '準備まで' : '送付まで', list, order);
+}
+// 並べる順（新しい順＝管理ID の大きい順）
+function ordered_(rows, order) {
+  if (order !== '新しい順') return rows;
+  return rows.slice().sort(function (a, b) { return String(b.get('管理ID')).localeCompare(String(a.get('管理ID')), 'ja', { numeric: true }); });
+}
+function pickable_(r, anken, list) {
+  if (anken && anken !== 'すべて' && r.get('案件') !== anken) return false;
+  if (list && list !== 'すべて' && r.get('リスト') !== list) return false;
+  return true;
+}
+// 本文ができていて OFZA にまだ記載していない行を n 件、「記載まで」にする（次の回で記載OK の印 → OFZA照合ツールが記載。送付は待つ）
+function markForRecord_(mt, anken, n, list, order) {
+  if (!(n > 0)) return '件数が 0 なので何もしませんでした';
+  var picked = 0;
+  ordered_(mt.rows, order).forEach(function (r) {
+    if (picked >= n || r.get('状況') !== '送付中' || r.get('OFZA記載完了') === true || !hasBody_(r) || !pickable_(r, anken, list)) return;
+    if (r.get('流し方') === '送付まで') return; // すでに送付まで流している行はそのまま
+    r.set('流し方', '記載まで'); r.set('最終更新', new Date()); picked++;
+  });
+  LAST_RELEASED = picked;
+  return (anken && anken !== 'すべて' ? '案件「' + anken + '」' : 'すべての案件') + 'の本文済みから ' + picked + '件を OFZA に記載します（送付は待ちます）' + (picked < n ? '（本文済みで未記載の行が ' + n + '件に足りませんでした）' : '');
+}
+// OFZA に記載済みで送付を待っている行を n 件、送信に回す
+function sendRecorded_(mt, ctx, anken, n, list, order) {
+  if (!(n > 0)) return '件数が 0 なので送りませんでした';
+  var picked = 0;
+  ordered_(mt.rows, order).forEach(function (r) {
+    if (picked >= n || r.get('状況') !== '送付中' || r.get('OFZA記載完了') !== true || !hasBody_(r) || !pickable_(r, anken, list)) return;
+    if (r.get('流し方') === '送付まで') return;
+    r.set('流し方', '送付まで'); r.set('最終更新', new Date()); picked++;
+  });
+  var rel = picked && ctx && ctx.full ? releaseRecorded_(mt, ctx) : '';
+  LAST_RELEASED = picked;
+  return (anken && anken !== 'すべて' ? '案件「' + anken + '」' : 'すべての案件') + 'の記載済みから ' + picked + '件を送付に回しました' + (rel ? '（' + rel + '）' : '') + (picked < n ? '（記載済みで送付待ちの行が ' + n + '件に足りませんでした）' : '');
+}
 function isPending_(v) { v = String(v == null ? '' : v).trim(); return PENDING.indexOf(v) >= 0 || v.indexOf(HOLD) === 0; }
 var STOP_WORD = '営業禁止';
 
@@ -579,7 +623,7 @@ function normalizeMaster_(mt) {
   return add || dup ? 'マスターに直接入った行 ' + add + '件を未対応に' + (dup ? '（重複 ' + dup + '件）' : '') : '';
 }
 
-var DASH = { anken: 'B3', count: 'B4', mode: 'B5', go: 'B6', last: 'B7', list: 'B8', updated: 'B2', tableRow: 10 };
+var DASH = { anken: 'B3', count: 'B4', mode: 'B5', go: 'B6', last: 'B7', list: 'B8', order: 'B9', updated: 'B2', tableRow: 10 };
 var LIST_COLS = ['リスト', '貼った行', '未対応', '流し中', '送付済み', '重複・除外'];
 var STAGES = ['未対応', 'OFZA確認中', 'OFZA問題なし・記載待ち', 'OFZA記録済み・送付前', '送付中', '下書き', '送付済み', '追撃候補', '追撃対象', '追撃済み', '送付できず', '除外', '要確認', '対象外', '重複'];
 var DASH_COLS = ['案件'].concat(STAGES).concat(['目標', '不足件数']);
@@ -632,7 +676,7 @@ function setupDash_(ss) {
   d.getRange('C8').setValue('← どのリスト（「リスト：名前」のタブ）から流すか。すべて＝リストを問わず古い順');
   d.getRange('C3').setValue('← 流す案件（すべて＝全案件から古い順）');
   d.getRange('C4').setValue('← 何件流すか（一覧にない数も入れられます）');
-  d.getRange('C5').setValue('← 一括＝送付まで／本文作成まで＝空き時間に OFZA と本文を済ませて送らずに待つ／準備済みを送付＝本文まで済んだ行を送る');
+  d.getRange('C5').setValue('← 一括＝送付まで／本文作成まで＝OFZA 照合と本文まで（OFZA には書かない）／準備済みを送付＝本文済みを OFZA に記載して送る／記載のみ＝本文済みを OFZA に記載して送付は待つ／記載済みを送付＝OFZA に記載済みの行を送る');
   d.getRange('C6').setValue('← 印を付けると流します（流したら印は自動で外れます）');
   d.getRange(DASH.tableRow, 1, 1, DASH_COLS.length).setValues([DASH_COLS]).setFontWeight('bold').setBackground('#e8eaed');
   d.setColumnWidth(1, 160);
@@ -647,13 +691,9 @@ function releaseFromDash_(mt, ctx) {
   var n = Math.floor(num_(d.getRange(DASH.count).getValue(), 0));
   var mode = String(d.getRange(DASH.mode).getDisplayValue() || '').trim() || MODES[0];
   var list = String(d.getRange(DASH.list).getDisplayValue() || '').trim() || 'すべて';
-  var res;
-  if (mode === MODES[2]) {
-    if (!ctx || !ctx.full) return ''; // 各ツールのブックを開くので、自動実行（10分ごと）かメニューで行う
-    res = releasePrepared_(mt, ctx, anken, n, list);
-  } else {
-    res = releaseStock_(mt, anken, n, mode === MODES[1] ? '準備まで' : '送付まで', list);
-  }
+  var order = String(d.getRange(DASH.order).getDisplayValue() || '').trim() || ORDERS[0];
+  if ((mode === MODES[2] || mode === MODES[4]) && (!ctx || !ctx.full)) return ''; // 各ツールのブックを開くので、自動実行（10分ごと）かメニューで行う
+  var res = releaseByMode_(mt, ctx, mode, anken, n, list, order);
   d.getRange(DASH.go).setValue(false);
   d.getRange(DASH.last).setValue(fmt_(new Date()) + '　' + res);
   log_('実行', res);
@@ -684,13 +724,14 @@ function pendingListRows_(list) {
   return n;
 }
 
-function releaseStock_(mt, anken, n, how, list) {
+function releaseStock_(mt, anken, n, how, list, order) {
   if (!(n > 0)) return '件数が 0 なので流しませんでした';
   var all = !anken || anken === 'すべて';
   var allL = !list || list === 'すべて';
   var picked = 0;
-  for (var i = 0; i < mt.rows.length && picked < n; i++) {
-    var r = mt.rows[i];
+  var rows = ordered_(mt.rows, order);
+  for (var i = 0; i < rows.length && picked < n; i++) {
+    var r = rows[i];
     if (r.get('状況') !== '未対応' && r.get('状況') !== 'ストック') continue;
     if (!all && r.get('案件') !== anken) continue;
     if (!allL && r.get('リスト') !== list) continue;
@@ -706,7 +747,7 @@ function releaseStock_(mt, anken, n, how, list) {
 // 「本文作成まで」で流して本文ができた行を、古い順に n 件送れる状態にする
 // 配る時に送信を待たせる行：本文作成まで（送付は待つ）で流した行と、OFZA にまだ送付を記載していない行
 var RECORD_GATE = true; // readCfg_ の「OFZAに記載してから送る」で上書き
-function mustHold_(r) { return r.get('流し方') === '準備まで' || (RECORD_GATE && r.get('OFZA記載完了') !== true); }
+function mustHold_(r) { return r.get('流し方') === '準備まで' || r.get('流し方') === '記載まで' || (RECORD_GATE && r.get('OFZA記載完了') !== true); }
 function hasBody_(r) { return Object.keys(CH).some(function (k) { return r.get(CH[k].cell) === HOLD + '（本文あり）'; }); }
 function heldNow_(r) { return Object.keys(CH).some(function (k) { return String(r.get(CH[k].cell)).indexOf(HOLD) === 0; }); }
 
@@ -757,7 +798,7 @@ function releaseRecorded_(mt, ctx) {
   if (yes_(ctx.cfg['送付を止める（一括停止）'])) return '';
   var groups = {}, order = [];
   mt.rows.forEach(function (r) {
-    if (r.get('状況') !== '送付中' || r.get('流し方') === '準備まで') return;
+    if (r.get('状況') !== '送付中' || r.get('流し方') === '準備まで' || r.get('流し方') === '記載まで') return;
     if (RECORD_GATE && r.get('OFZA記載完了') !== true) return;
     Object.keys(CH).forEach(function (k) {
       if (r.get(CH[k].cell) !== HOLD + '（本文あり）') return;
@@ -803,7 +844,7 @@ function recordDone_(mt) {
   return n;
 }
 
-function releasePrepared_(mt, ctx, anken, n, list) {
+function releasePrepared_(mt, ctx, anken, n, list, order) {
   if (!(n > 0)) return '件数が 0 なので送りませんでした';
   var all = !anken || anken === 'すべて';
   var allL = !list || list === 'すべて';
@@ -892,6 +933,13 @@ function updateDash_(mt, ctx) {
     d.getRange(DASH.list).setValue('すべて');
     d.getRange('C8').setValue('← どのリスト（「リスト：名前」のタブ）から流すか。すべて＝リストを問わず古い順');
   }
+  // 1.6 までのダッシュボードに「順番」の行（9行目）を足す
+  if (String(d.getRange('A9').getValue()).trim() !== '順番') {
+    d.getRange('A9').setValue('順番');
+    d.getRange(DASH.order).setValue(ORDERS[0]).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(ORDERS, true).setAllowInvalid(false).build());
+    d.getRange('C9').setValue('← 古い順＝管理ID の小さい順／新しい順＝管理ID の大きい順（最近取り込んだ会社から）');
+    d.getRange(DASH.mode).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(MODES, true).setAllowInvalid(false).build());
+  }
   d.getRange(DASH.tableRow, 1, 1, DASH_COLS.length).setValues([DASH_COLS]).setFontWeight('bold').setBackground('#e8eaed');
   var old2 = Math.max(d.getLastRow() - DASH.tableRow, 0);
   if (old2) d.getRange(DASH.tableRow + 1, 1, old2, Math.max(DASH_COLS.length, LIST_COLS.length)).clearContent().setFontWeight('normal').setBackground(null);
@@ -958,7 +1006,7 @@ function api_(p) {
       var mt = masterTable_();
       var ctx = { cfg: cfg };
       var ss0 = SpreadsheetApp.getActiveSpreadsheet();
-      return { ok: true, version: HUB_VERSION, lists: listStats_(mt), bookId: ss0.getId(), bookUrl: ss0.getUrl ? ss0.getUrl() : '', modes: MODES, sheets: sheetsFor_(ctx, 'すべて'), stopped: yes_(cfg['送付を止める（一括停止）']), ankens: countsByAnken_(mt, ctx).map(function (x) { return { name: x.name, stock: x.counts['未対応'], stages: x.counts, prepared: x.counts['OFZA問題なし・記載待ち'] + x.counts['OFZA記録済み・送付前'], unrecorded: x.counts['OFZA問題なし・記載待ち'], recorded: x.counts['OFZA記録済み・送付前'], waiting: x.counts['OFZA確認中'], sending: x.counts['送付中'], drafts: x.counts['下書き'], done: x.counts['送付済み'] + x.counts['追撃候補'] + x.counts['追撃対象'] + x.counts['追撃済み'], target: x.target, shortage: x.shortage, followupDue: x.followupDue, sheets: sheetsFor_(ctx, x.name === '（案件なし）' ? '' : x.name) }; }) };
+      return { ok: true, version: HUB_VERSION, lists: listStats_(mt), bookId: ss0.getId(), bookUrl: ss0.getUrl ? ss0.getUrl() : '', modes: MODES, orders: ORDERS, sheets: sheetsFor_(ctx, 'すべて'), stopped: yes_(cfg['送付を止める（一括停止）']), ankens: countsByAnken_(mt, ctx).map(function (x) { return { name: x.name, stock: x.counts['未対応'], stages: x.counts, prepared: x.counts['OFZA問題なし・記載待ち'] + x.counts['OFZA記録済み・送付前'], unrecorded: x.counts['OFZA問題なし・記載待ち'], recorded: x.counts['OFZA記録済み・送付前'], waiting: x.counts['OFZA確認中'], sending: x.counts['送付中'], drafts: x.counts['下書き'], done: x.counts['送付済み'] + x.counts['追撃候補'] + x.counts['追撃対象'] + x.counts['追撃済み'], target: x.target, shortage: x.shortage, followupDue: x.followupDue, sheets: sheetsFor_(ctx, x.name === '（案件なし）' ? '' : x.name) }; }) };
     }
     // 管理ツールから：案件・件数・流し方を指定して流す（ダッシュボードの「実行する」と同じ）
     if (p.action === 'release') {
@@ -968,13 +1016,13 @@ function api_(p) {
       var mt3 = masterTable_();
       var ctx3 = { cfg: cfg, t0: Date.now(), fetches: 0, full: true };
       var list = String(p.list || '').trim();
+      var order = ORDERS.indexOf(String(p.order || '')) >= 0 ? String(p.order) : ORDERS[0];
       // 貼ったばかりのリストの取込が終わっていなければ、流さずに知らせる（取込の続きはすぐ動かす）
-      if (mode !== MODES[2]) {
+      if (mode === MODES[0] || mode === MODES[1]) {
         var pend = pendingListRows_(list);
         if (pend > 0) { scheduleContinue_(); return { ok: false, error: (list && list !== 'すべて' ? 'リスト「' + list + '」' : 'リスト') + 'の取込がまだ途中です（残り ' + pend + '行）。取込は自動で続けているので、1〜3分たってからもう一度「実行」を押してください', pending: pend }; }
       }
-      LAST_RELEASED = 0;
-      var text = mode === MODES[2] ? releasePrepared_(mt3, ctx3, anken, n, list) : releaseStock_(mt3, anken, n, mode === MODES[1] ? '準備まで' : '送付まで', list);
+      var text = releaseByMode_(mt3, ctx3, mode, anken, n, list, order);
       setStages_(mt3);
       mt3.flush();
       updateDash_(mt3, ctx3);

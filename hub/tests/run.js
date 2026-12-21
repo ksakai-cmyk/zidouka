@@ -469,6 +469,42 @@ test('既存の送付ブックにある会社は、OFZA に回す前に除外す
   assert.ok(!ofzaRowOf(byName('既存社のコピー')['管理ID']));
 });
 
+test('記載と送付を別々の件数で指示する（記載のみ → 記載済みを送付）・新しい順', () => {
+  const find = (sh, id, col) => { for (let r = 1; r <= sh.getLastRow(); r++) if (sh.cell(r, col) === id) return r; return 0; };
+  const im = hub.getSheetByName('取込');
+  im.put(1, 2, '全ジャンル');
+  [['会社名', 'URL', '問い合わせURL', '問い合わせの種類'], ['R1社', 'https://r1.example.jp/', 'https://r1.example.jp/contact/', 'フォーム'], ['R2社', 'https://r2.example.jp/', 'https://r2.example.jp/contact/', 'フォーム']].forEach((row, i) => row.forEach((v, j) => im.put(i + 2, j + 1, v)));
+  E.run_();
+  // 新しい順で1件：あとから入った R2社 が先
+  dash.put(9, 2, '新しい順');
+  release('全ジャンル', 1, 'OFZA〜本文作成まで（送付は待つ）');
+  assert.strictEqual(byName('R2社')['状況'], 'OFZA待ち');
+  assert.strictEqual(byName('R1社')['状況'], '未対応');
+  dash.put(9, 2, '古い順');
+  release('全ジャンル', 1, 'OFZA〜本文作成まで（送付は待つ）');
+  ['R1社', 'R2社'].forEach((n) => { const r = ofzaRowOf(byName(n)['管理ID']); ofza.put(r, colIndex('BM'), 'ofza問題なし'); ofza.put(r, colIndex('AH'), new Date()); });
+  E.run_();
+  const r1 = find(fs1, byName('R1社')['管理ID'], 13), r2 = find(fs1, byName('R2社')['管理ID'], 13);
+  [r1, r2].forEach((r) => { fs1.put(r, 4, '件名'); fs1.put(r, 5, '本文'); fs1.put(r, 6, true); });
+  E.run_();
+  // 記載のみ 1件
+  const res = release('全ジャンル', 1, 'OFZAに記載のみ（送付は待つ）');
+  assert.ok(/本文済みから 1件を OFZA に記載します/.test(res), res);
+  const o1 = ofzaRowOf(byName('R1社')['管理ID']), o2 = ofzaRowOf(byName('R2社')['管理ID']);
+  const marked = [o1, o2].filter((o) => ofza.cell(o, colIndex('B')) === '記載OK');
+  assert.strictEqual(marked.length, 1, '1件だけ記載OK');
+  ofza.put(marked[0], colIndex('CA'), true);
+  E.run_();
+  const recRow = marked[0] === o1 ? r1 : r2;
+  assert.strictEqual(fs1.cell(recRow, 7), '送信待ち', '記載のみなので送らない');
+  assert.strictEqual(fs1.cell(recRow, 17), '記載済み（送付許可）');
+  // 記載済みを送付 5件 → 記載済みの1件だけ
+  const res2 = release('全ジャンル', 5, '記載済みを送付');
+  assert.ok(/記載済みから 1件を送付に回しました/.test(res2), res2);
+  assert.strictEqual(fs1.cell(recRow, 7) || '', '', '送信の対象に戻る');
+  assert.strictEqual(fs1.cell(recRow === r1 ? r2 : r1, 7), '送信待ち', '記載していない方はそのまま');
+});
+
 test('マスターに直接入れた行にも重複チェックをして管理ID を付ける', () => {
   const m = hub.getSheetByName('マスター');
   const hdr = m.getRange(1, 1, 1, m.getLastColumn()).getValues()[0];

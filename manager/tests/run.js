@@ -18,6 +18,19 @@ t('準備まで：本文作成だけ、DM なし', () => {
 t('準備済みを送付：送信だけ', () => {
   assert.deepStrictEqual(MGR.buildSteps('send', sheets).map((x) => x.cmd), ['record', 'send', 'send', 'dm']);
 });
+t('記載のみ：OFZA の記載だけ／記載済みを送付：記載せずに送信だけ', () => {
+  assert.deepStrictEqual(MGR.buildSteps('record', sheets).map((x) => x.tool + ':' + x.cmd), ['ofza:record']);
+  assert.deepStrictEqual(MGR.buildSteps('sendonly', sheets).map((x) => x.cmd), ['send', 'send', 'dm']);
+  assert.strictEqual(MGR.KIND['OFZAに記載のみ（送付は待つ）'], 'record');
+  assert.strictEqual(MGR.KIND['記載済みを送付'], 'sendonly');
+});
+t('見張り：同じ進み具合のまま30分たったら止まっている', () => {
+  let w = MGR.stalled(null, 'a', 0, 1800000);
+  assert.strictEqual(w.stalled, false);
+  w = MGR.stalled(w, 'a', 1000000, 1800000); assert.strictEqual(w.stalled, false);
+  w = MGR.stalled(w, 'a', 1900000, 1800000); assert.strictEqual(w.stalled, true);
+  w = MGR.stalled(w, 'b', 2000000, 1800000); assert.strictEqual(w.stalled, false, '進んだらやり直し');
+});
 t('OFZA の記載は、頼んだ後に done・error・busy になったら終わり', () => {
   const step = { tool: 'ofza', cmd: 'record', startedAt: 0, recordAt: 1000 };
   assert.strictEqual(MGR.stepDone(step, { ok: true, record: { state: 'running', at: 1000 } }, 5000), false);
