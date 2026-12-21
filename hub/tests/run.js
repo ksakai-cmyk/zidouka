@@ -64,9 +64,12 @@ test('振り分け：案件にメールが無い会社は対象外', () => {
 test('振り分け：案件タブに無い案件は要確認', () => {
   assert.strictEqual(G.decideRoute_(Object.assign({ '案件': 'ない案件' }, base), cfg, {}).state, '要確認');
 });
-test('振り分け：OFZA の NG は除外、判定不可は要確認、未確認は待ち', () => {
+test('振り分け：OFZA の NG は除外、判定不可は1回確認し直してだめなら除外（設定で要確認に残す）、未確認は待ち', () => {
   assert.strictEqual(G.decideRoute_(Object.assign({}, base, { 'OFZA確認': '成約済みNG' }), cfg, {}).state, '除外');
-  assert.strictEqual(G.decideRoute_(Object.assign({}, base, { 'OFZA確認': '判定不可NG' }), cfg, {}).state, '要確認');
+  const d1 = G.decideRoute_(Object.assign({}, base, { 'OFZA確認': '判定不可NG' }), cfg, {});
+  assert.deepStrictEqual([d1.state, d1.recheck], ['OFZA待ち', true]);
+  assert.strictEqual(G.decideRoute_(Object.assign({}, base, { 'OFZA確認': '判定不可NG', 'OFZA確認し直し': 1 }), cfg, {}).state, '除外');
+  assert.strictEqual(G.decideRoute_(Object.assign({}, base, { 'OFZA確認': '判定不可NG' }), Object.assign({}, cfg, { 'OFZAで判定できないとき': '要確認に残す' }), {}).state, '要確認');
   assert.strictEqual(G.decideRoute_(Object.assign({}, base, { 'OFZA確認': '' }), cfg, {}).state, 'OFZA待ち');
 });
 test('振り分け：手動指定は成約済みには効かない・判定不可には効く', () => {
@@ -74,10 +77,12 @@ test('振り分け：手動指定は成約済みには効かない・判定不�
   const d = G.decideRoute_(Object.assign({}, base, { 'OFZA確認': '判定不可NG', '手動指定': 'メール' }), cfg, {});
   assert.deepStrictEqual([d.state, Array.from(d.channels)], ['送付中', ['メール']]);
 });
-test('振り分け：営業お断り（メール等も）は除外・電話のみは送る・読めないのは要確認', () => {
+test('振り分け：営業お断り（メール等も）は除外・電話のみは送る・判断できないのは設定どおり（初期値は除外）', () => {
   assert.strictEqual(G.decideRoute_(Object.assign({}, base, { '営業お断り': 'あり（メール等も）' }), cfg, {}).state, '除外');
   assert.strictEqual(G.decideRoute_(Object.assign({}, base, { '営業お断り': 'あり（電話のみ）' }), cfg, {}).state, '送付中');
-  assert.strictEqual(G.decideRoute_(Object.assign({}, base, { '営業お断り': 'あり（文面を読めず）' }), cfg, {}).state, '要確認（文面）');
+  assert.strictEqual(G.decideRoute_(Object.assign({}, base, { '営業お断り': 'あり（文面を読めず）' }), cfg, {}).state, '除外');
+  assert.strictEqual(G.decideRoute_(Object.assign({}, base, { '営業お断り': 'あり（文面を読めず）' }), Object.assign({}, cfg, { 'お断りの文面が判断できないとき': '要確認に残す' }), {}).state, '要確認（文面）');
+  assert.strictEqual(G.decideRoute_(Object.assign({}, base, { '営業お断り': 'あり（文面見つからず）' }), Object.assign({}, cfg, { 'お断りの文面が判断できないとき': '電話のみとみなして送る' }), {}).state, '送付中');
 });
 test('振り分け：メールのみ・Instagram の HP はフォームにしない', () => {
   const d = G.decideRoute_(Object.assign({}, base, { '問い合わせの種類': 'メールのみ', '問い合わせURL': 'mailto:info@a.example.jp' }), cfg, {});

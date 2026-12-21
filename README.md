@@ -16,7 +16,7 @@
 
 | フォルダ | 中身 | 版 |
 |---|---|---|
-| `hub/` | 統合ブックの Apps Script。使い方は `hub/README.md` | 1.3.0 |
+| `hub/` | 統合ブックの Apps Script。使い方は `hub/README.md` | 1.4.0 |
 | `manager/` | 営業オート管理（5つ目の拡張機能）。4つのツールに指示を出す。使い方は `manager/README.md` | 1.2.0 |
 | `list-scraper/` | ① リスト作成（Instagram の列・統合ブックへ直接送る・管理ツールからの補充の依頼） | 4.8.0 |
 | `ofza-tool/` | ② OFZA 照合・送付記録（管理ツールからの「今すぐ照合」） | 1.5.35 |
@@ -33,6 +33,7 @@
 ## テスト
 ```
 node hub/tests/run.js            # 統合ブック（38件）
+node hub/tests/sim10k.js 10000   # 1万件の仮想テスト（重複・保留・2回配り・6分の上限を確かめる）
 node manager/tests/run.js        # 営業オート管理の決まりごと（10件）
 node form-sender/tests/run.js    # フォーム送信ツール（50件）
 node manager/tests/e2e.js 証明書.pem 鍵.pem   # 5つの拡張機能を Chromium に入れた連携の確認（10件・Playwright が必要）

@@ -39,6 +39,11 @@ class FakeSheet {
     }
     return new FakeRange(this, a, b, c || 1, d || 1);
   }
+  getRangeList(a1s) {
+    const rs = a1s.map((a) => this.getRange(a));
+    const sh = this;
+    return { __count: rs.length, setValue(v) { if (sh.__onList) sh.__onList(rs.length); rs.forEach((r) => sh.put(r.r, r.c, v)); return this; }, clearContent() { if (sh.__onList) sh.__onList(rs.length); rs.forEach((r) => { if (sh.cell(r.r, r.c) != null) sh.put(r.r, r.c, ''); }); return this; } };
+  }
   setFrozenRows() {} setFrozenColumns() {} setColumnWidth() {}
 }
 
@@ -101,7 +106,7 @@ function makeGlobals(opts) {
       if (body == null) return { getResponseCode: () => 404, getBlob: () => ({ getDataAsString: () => '' }) };
       return { getResponseCode: () => 200, getBlob: () => ({ getDataAsString: () => body }) };
     } },
-    ScriptApp: { getProjectTriggers: () => [], newTrigger: () => { const t = { timeBased: () => t, everyMinutes: () => t, create: () => t }; return t; }, deleteTrigger: () => {} },
+    ScriptApp: { getProjectTriggers: () => [], newTrigger: () => { const t = { timeBased: () => t, everyMinutes: () => t, after: () => t, create: () => t }; return t; }, deleteTrigger: () => {} },
     Logger: { log: () => {} },
     console,
     __fetched: [],

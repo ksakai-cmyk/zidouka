@@ -14,14 +14,15 @@
  *  - 「送付を止める」を「はい」にすると、配る処理だけをすぐ止める（結果の回収は続ける）
  *  - 1日の配布上限、1回の処理件数、1回の実行時間（4分半）で打ち切り、続きは次の回にする
  */
-var HUB_VERSION = '1.3.0';
+var HUB_VERSION = '1.4.0';
 
-var SH = { dash: 'ダッシュボード', master: 'マスター', imp: '取込', ofza: 'OFZA確認', anken: '案件', cfg: '設定', log: '実行ログ' };
+var SH = { dash: 'ダッシュボード', master: 'マスター', imp: '取込', dup: '重複・除外', ofza: 'OFZA確認', anken: '案件', cfg: '設定', log: '実行ログ' };
+var DUP_HEADERS = ['日時', '案件', '会社名', '電話番号', 'HP', 'Instagram', '理由', '同じとみた会社（管理ID）', '取込元'];
 
 // マスターの見出し（並びは初期設定で作るもの。処理は見出しの名前で列を探すので、列を足しても動く）
 var MASTER_HEADERS = ['管理ID', '取込日', '案件', '会社名', '法人名', '種類', '電話番号', 'HP', 'メールアドレス', '問い合わせURL', '問い合わせの種類',
   'Instagram', '所在地', 'リスト判定', '営業お断り', 'OFZA確認', 'OFZA照合メモ', 'OFZA確認日時', 'OFZA記載完了',
-  '手動指定', '状況', '流し方', '送る手段', '理由・メモ', 'フォーム', 'フォーム日時', 'メール', 'メール日時', 'DM', 'DM日時', '最終更新', '追撃予定日', '追撃'];
+  '手動指定', '状況', '流し方', '送る手段', '理由・メモ', 'フォーム', 'フォーム日時', 'メール', 'メール日時', 'DM', 'DM日時', '最終更新', '追撃予定日', '追撃', 'OFZA確認し直し'];
 
 // 手段 → マスターの列
 var CH = {
@@ -39,7 +40,7 @@ var CFG_DEFAULTS = [
   ['1日の配布上限（フォーム）', 1000, '0 にすると配りません'],
   ['1日の配布上限（メール）', 1800, 'Google Workspace の上限（1日約2000通）より低くしてください'],
   ['1日の配布上限（DM）', 50, 'Instagram は自動 DM を規約で禁止しています。フォーム送信ツールの「入力のみ」で使ってください'],
-  ['1回の処理件数', 200, '1回の実行（10分ごと）で振り分け・配布する最大の行数'],
+  ['1回の処理件数', 500, '1回の実行で振り分け・配布する最大の行数。残ったら1分後に続きを動かします（1回の実行は4分半で切り上げ、6分の上限に届かないようにします）'],
   ['メールの追撃', 'する', '「する」か「しない」。メールを送った会社に、返信がなければ追撃メールを送ります（案件タブで案件ごとに変えられます）'],
   ['追撃までの営業日', 4, '送信日から、土日祝を除いて何営業日後に追撃するか（案件タブで案件ごとに変えられます）'],
   ['追撃で休みにする日', '', '土日祝のほかに休みにする日。例：12/29,12/30,12/31,1/2,1/3（月/日 か 年/月/日、カンマ区切り）'],
@@ -47,7 +48,9 @@ var CFG_DEFAULTS = [
   ['OFZA確認の有効日数', 3, '照合からこの日数を過ぎた行は、配る前に OFZA で確認し直します'],
   ['営業お断りの文面を確認する', 'はい', '「はい」なら HP・問い合わせページを読み、電話だけのお断りか、メール等もお断りかを分けます'],
   ['HPからInstagramを探す', 'はい', 'Instagram が空の行は、HP のリンクから探します'],
-  ['フォームで営業禁止が出たら', '要確認にして止める', '「要確認にして止める」か「次の手段へ進む」'],
+  ['フォームで営業禁止が出たら', '除外する', '「除外する」（ほかの手段も送らない）・「次の手段へ進む」・「要確認にして止める」'],
+  ['OFZAで判定できないとき', '1回確認し直して、だめなら除外', '判定不可NG の会社。「1回確認し直して、だめなら除外」か「要確認に残す」'],
+  ['お断りの文面が判断できないとき', '除外する', '営業お断りの記載はあるが、電話だけか読み取れない会社。「除外する」・「電話のみとみなして送る」・「要確認に残す」'],
   ['既定の案件', '', '取込タブの B1 も案件の列も空のときに使う案件名（空なら案件なし＝この設定タブの値で送ります）'],
   ['フォーム送信ブックID', '1KJFTzmvtEW48DNmOrPW__nkd33eybEFEtqRbEMS4NIE', 'フォーム送信ツールの管理スプレッドシートの ID（URL でも可）'],
   ['フォーム送信タブ', '統合ブック', 'フォームの行を足すタブ（初期設定で「送信リスト 雛形」から作ります。案件タブで案件ごとに変えられます）'],
@@ -101,14 +104,31 @@ function onOpen() {
     .addToUi();
 }
 
+// トリガーから呼ぶ関数（名前の最後が _ の関数はトリガーから呼べないため、公開の名前を置く）
+function runHub() { return run_(); }
+function runHubContinue() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'runHubContinue') ScriptApp.deleteTrigger(t); });
+  PropertiesService.getScriptProperties().deleteProperty('continueAt');
+  return run_();
+}
+// 処理が残ったまま時間切れ・件数切れで終わった回は、10分を待たずに1分後に続きを動かす（6分の上限の対策）
+function scheduleContinue_() {
+  var p = PropertiesService.getScriptProperties();
+  var at = Number(p.getProperty('continueAt') || 0);
+  if (at && Date.now() - at < 15 * 60000) return false; // すでに予約してある
+  ScriptApp.newTrigger('runHubContinue').timeBased().after(60000).create();
+  p.setProperty('continueAt', String(Date.now()));
+  return true;
+}
+
 function installTrigger() {
   removeTrigger();
-  ScriptApp.newTrigger('run_').timeBased().everyMinutes(10).create();
+  ScriptApp.newTrigger('runHub').timeBased().everyMinutes(10).create();
   log_('設定', '自動実行を入れました（10分ごと）');
   toast_('自動実行を入れました（10分ごと）');
 }
 function removeTrigger() {
-  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'run_') ScriptApp.deleteTrigger(t); });
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (['run_', 'runHub', 'runHubContinue'].indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t); });
 }
 function runNow() { var r = run_(); toast_(r); }
 function importNow() { var r = withLock_(function () { return importRows_(); }); toast_(r || '他の処理が動いています。少し待ってください'); }
@@ -190,7 +210,7 @@ function run_() {
     var ctx = { t0: t0, cfg: readCfg_(), fetches: 0, notes: [], full: true };
     var out = [];
     out.push(importRows_());
-    if (late_(ctx)) return out.join(' ／ ');
+    if (late_(ctx)) { scheduleContinue_(); return out.join(' ／ '); }
     var mt = masterTable_();
     out.push(normalizeMaster_(mt));
     out.push(releaseFromDash_(mt, ctx));
@@ -200,6 +220,7 @@ function run_() {
     out.push(dispatchRows_(mt, ctx));
     mt.flush();
     updateDash_(mt, ctx);
+    if ((ctx.more || late_(ctx)) && scheduleContinue_()) out.push('続きを1分後に動かします');
     var msg = out.filter(Boolean).join(' ／ ') || '変化なし';
     setCfg_('最終実行', fmt_(new Date()) + '　' + msg);
     if (out.filter(Boolean).length) log_('実行', msg);
@@ -256,7 +277,7 @@ function importRecords_(recs, defAnken) {
   var ankens = readAnken_();
   var mt = masterTable_();
   var keys = mt.keySet();
-  var add = [], skipped = [];
+  var add = [], skipped = [], dupRows = [];
   for (var i = 0; i < recs.length; i++) {
     var rec = recs[i];
     rec['案件'] = rec['案件'] || defAnken || '';
@@ -265,18 +286,33 @@ function importRecords_(recs, defAnken) {
       log_('取込', msg);
       return { error: msg };
     }
-    if (/除外/.test(rec['リスト判定'] || '')) { skipped.push(rec['会社名'] + '（リストで除外）'); continue; }
+    if (/除外/.test(rec['リスト判定'] || '')) { skipped.push(rec['会社名'] + '（リストで除外）'); dupRows.push(dupRow_(rec, 'リストで除外', '')); continue; }
     var ks = rowKeys_(rec);
     var dup = ks.filter(function (k) { return keys[k]; })[0];
-    if (dup) { skipped.push(rec['会社名'] + '（重複：' + dup + '）'); continue; }
-    ks.forEach(function (k) { keys[k] = 1; });
+    if (dup) { skipped.push(rec['会社名'] + '（重複：' + dup + '）'); dupRows.push(dupRow_(rec, '重複（' + dup + '）', keys[dup] === 1 ? '' : keys[dup])); continue; }
+    ks.forEach(function (k) { keys[k] = (rec['会社名'] || '') + '（今回の取込）'; });
     add.push(rec);
   }
   var ids = nextIds_(add.length);
   add.forEach(function (rec, j) { rec['管理ID'] = ids[j]; rec['状況'] = 'ストック'; rec['最終更新'] = new Date(); });
   mt.append(add);
-  if (skipped.length) log_('取込', '取り込まなかった行 ' + skipped.length + '件：' + skipped.slice(0, 50).join('、') + (skipped.length > 50 ? ' ほか' : ''));
+  if (skipped.length) log_('取込', '取り込まなかった行 ' + skipped.length + '件（「' + SH.dup + '」タブに残しました）：' + skipped.slice(0, 20).join('、') + (skipped.length > 20 ? ' ほか' : ''));
+  writeDupRows_(dupRows);
   return { added: add.length, skipped: skipped.length, text: '取込 ' + add.length + '件' + (skipped.length ? '（重複・除外 ' + skipped.length + '件）' : '') };
+}
+
+// 取り込まなかった行（重複・リストで除外）を「重複・除外」タブに残す（どの会社と同じとみたかも）
+function dupRow_(rec, why, same) {
+  return [new Date(), rec['案件'] || '', rec['会社名'] || '', rec['電話番号'] || '', rec['HP'] || '', rec['Instagram'] || '', why, same || '', rec['_from'] || ''];
+}
+function writeDupRows_(rows) {
+  if (!rows.length) return;
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = sheet_(ss, SH.dup);
+  if (!String(sh.getRange(1, 1).getValue()).trim()) { sh.getRange(1, 1, 1, DUP_HEADERS.length).setValues([DUP_HEADERS]).setFontWeight('bold').setBackground('#e8eaed'); sh.setFrozenRows(1); }
+  var start = sh.getLastRow() + 1;
+  if (sh.getMaxRows() < start + rows.length) sh.insertRowsAfter(sh.getMaxRows(), start + rows.length - sh.getMaxRows());
+  sh.getRange(start, 1, rows.length, DUP_HEADERS.length).setValues(rows);
 }
 
 function mapImportHeader_(row) {
@@ -345,7 +381,7 @@ function normalizeMaster_(mt) {
 }
 
 var DASH = { anken: 'B3', count: 'B4', mode: 'B5', go: 'B6', last: 'B7', updated: 'B2', tableRow: 9 };
-var DASH_COLS = ['案件', 'ストック', 'OFZA待ち', '送付中', '準備済み', '完了', '除外', '要確認', '対象外', '重複', '目標', '不足件数', '追撃待ち'];
+var DASH_COLS = ['案件', 'ストック', 'OFZA待ち', '送付中', '準備済み', '完了', '除外', '要確認', '対象外', '重複', '目標', '不足件数', '追撃待ち', '送付できず'];
 var DASH_COUNT_KEYS = DASH_COLS.slice(1, 10);
 
 function setupDash_(ss) {
@@ -455,7 +491,7 @@ function countsByAnken_(mt, ctx) {
   var ankens = ankens_(ctx);
   var names = Object.keys(ankens);
   var by = {};
-  var blank = function () { var o = {}; DASH_COUNT_KEYS.forEach(function (k) { o[k] = 0; }); return o; };
+  var blank = function () { var o = {}; DASH_COUNT_KEYS.concat(['送付できず']).forEach(function (k) { o[k] = 0; }); return o; };
   names.forEach(function (n) { by[n] = blank(); });
   mt.rows.forEach(function (r) {
     if (!r.get('管理ID')) return;
@@ -480,7 +516,7 @@ function updateDash_(mt, ctx) {
   var d = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SH.dash);
   if (!d) return;
   var list = countsByAnken_(mt, ctx);
-  var rows = list.map(function (x) { return [x.name].concat(DASH_COUNT_KEYS.map(function (k) { return x.counts[k]; })).concat([x.target == null ? '上限なし' : x.target, x.target == null ? '' : x.shortage, x.followupDue]); });
+  var rows = list.map(function (x) { return [x.name].concat(DASH_COUNT_KEYS.map(function (k) { return x.counts[k]; })).concat([x.target == null ? '上限なし' : x.target, x.target == null ? '' : x.shortage, x.followupDue, x.counts['送付できず'] || 0]); });
   var old = Math.max(d.getLastRow() - DASH.tableRow, 0);
   if (old) d.getRange(DASH.tableRow + 1, 1, old, DASH_COLS.length).clearContent();
   if (rows.length) d.getRange(DASH.tableRow + 1, 1, rows.length, DASH_COLS.length).setValues(rows);
@@ -651,7 +687,7 @@ function syncOfza_(mt, ctx) {
 function routeRows_(mt, ctx) {
   var n = 0, cnt = {};
   for (var i = 0; i < mt.rows.length; i++) {
-    if (n >= num_(ctx.cfg['1回の処理件数'], 100) || late_(ctx)) break;
+    if (n >= num_(ctx.cfg['1回の処理件数'], 500) || late_(ctx)) { ctx.more = true; break; }
     var r = mt.rows[i];
     var st = r.get('状況');
     var manualNew = r.get('手動指定') && !r.get('送る手段') && /^(要確認|除外|対象外)/.test(st);
@@ -660,6 +696,14 @@ function routeRows_(mt, ctx) {
     // 営業お断りの文面・Instagram は、OFZA が OK になってから読む（無駄に読まない）
     if (r.get('OFZA確認') === 'ofza問題なし' && !r.get('手動指定')) prepareRow_(r, ctx);
     var d = decideRoute_(rowObj_(r), ctx.cfg, ankens_(ctx));
+    if (d.recheck) {
+      r.set('OFZA確認', ''); r.set('OFZA確認日時', ''); r.set('OFZA確認し直し', num_(r.get('OFZA確認し直し'), 0) + 1);
+      r.set('_recheck', 2); r.set('理由・メモ', d.reason); r.set('最終更新', new Date());
+      ctx.recheckRoute = (ctx.recheckRoute || 0) + 1;
+      cnt['OFZA 確認し直し'] = (cnt['OFZA 確認し直し'] || 0) + 1;
+      n++;
+      continue;
+    }
     if (d.state === st && d.reason === r.get('理由・メモ')) continue;
     if (d.state === st && d.state === 'OFZA待ち') continue;
     r.set('状況', d.state);
@@ -672,6 +716,7 @@ function routeRows_(mt, ctx) {
     cnt[d.state] = (cnt[d.state] || 0) + 1;
     n++;
   }
+  if (ctx.recheckRoute) applyRecheck_(mt);
   var parts = Object.keys(cnt).filter(function (k) { return k !== 'OFZA待ち'; }).map(function (k) { return k + ' ' + cnt[k]; });
   return parts.length ? '振り分け：' + parts.join('・') : '';
 }
@@ -717,10 +762,20 @@ function decideRoute_(row, cfg, ankens) {
     m.sort(function (a, b) { return order.indexOf(a) - order.indexOf(b); });
     if (m.length && (ofza === 'ofza問題なし' || ofza === '判定不可NG')) return { state: '送付中', channels: m, reason: '手動で指定' };
   }
+  if (ofza === '判定不可NG' && !/要確認に残す/.test(String(cfg['OFZAで判定できないとき'] || ''))) {
+    if (!(num_(row['OFZA確認し直し'], 0) >= 1)) return { state: 'OFZA待ち', channels: [], recheck: true, reason: 'OFZA で判定できなかったので、確認し直し中' };
+    return { state: '除外', channels: [], reason: 'OFZA：判定不可（確認し直しても判定できず）' };
+  }
   if (ofza !== 'ofza問題なし') return { state: '要確認', channels: [], reason: 'OFZA：' + ofza + '（' + String(row['OFZA照合メモ'] || '').slice(0, 80) + '）' };
   var refusal = String(row['営業お断り'] || '');
   if (/メール等も/.test(refusal)) return { state: '除外', channels: [], reason: '営業お断り（メール・フォームも）' };
-  if (/文面を読めず|文面見つからず/.test(refusal)) return { state: '要確認（文面）', channels: [], reason: '営業お断りの記載あり。' + (/読めず/.test(refusal) ? 'サイトを読めず' : 'お断りの文面が見つからず') + '、電話だけか確かめられない' };
+  if (/文面を読めず|文面見つからず/.test(refusal)) {
+    var why0 = '営業お断りの記載あり。' + (/読めず/.test(refusal) ? 'サイトを読めず' : 'お断りの文面が見つからず') + '、電話だけか確かめられない';
+    var pol = String(cfg['お断りの文面が判断できないとき'] || '除外する');
+    if (/要確認/.test(pol)) return { state: '要確認（文面）', channels: [], reason: why0 };
+    if (!/電話のみ/.test(pol)) return { state: '除外', channels: [], reason: why0 + '（設定：除外する）' };
+    refusal = 'あり（電話のみとみなす）';
+  }
   if (refusal === 'あり' && yes_(cfg['営業お断りの文面を確認する'])) return { state: 'OFZA待ち', channels: [], reason: '営業お断りの文面を確認中' };
   var avail = availableChannels_(row);
   var ch = order.filter(function (k) { return avail[k]; });
@@ -755,11 +810,13 @@ function dispatchRows_(mt, ctx) {
   Object.keys(CH).forEach(function (k) { caps[k] = num_(ctx.cfg[CH[k].cap], 0); });
   var interval = num_(ctx.cfg['次の手段までの日数'], 0) * 86400000;
   var validMs = num_(ctx.cfg['OFZA確認の有効日数'], 3) * 86400000;
-  var stopOnBan = !/次の手段/.test(String(ctx.cfg['フォームで営業禁止が出たら'] || ''));
+  var banPol = String(ctx.cfg['フォームで営業禁止が出たら'] || '除外する');
+  var stopOnBan = !/次の手段/.test(banPol);
+  var banExclude = /除外/.test(banPol);
   var plan = {}, planned = { 'フォーム': 0, 'メール': 0, 'DM': 0 };
   var n = 0, done = 0, rech = 0, stopped = 0;
   for (var i = 0; i < mt.rows.length; i++) {
-    if (n >= num_(ctx.cfg['1回の処理件数'], 100) || late_(ctx)) break;
+    if (n >= num_(ctx.cfg['1回の処理件数'], 500) || late_(ctx)) { ctx.more = true; break; }
     var r = mt.rows[i];
     if (r.get('状況') !== '送付中') continue;
     var halt = haltReason_(rowObj_(r));
@@ -778,8 +835,10 @@ function dispatchRows_(mt, ctx) {
     if (next.action === 'wait') continue;
     if (next.action === 'finish' || next.action === 'stop') {
       next.cancel.forEach(function (k) { r.set(CH[k].cell, next.action === 'stop' ? '中止' : '不要（送付済み）'); });
-      r.set('状況', next.action === 'stop' ? '要確認' : '完了');
-      if (next.reason) r.set('理由・メモ', next.reason);
+      r.set('状況', next.action === 'stop' ? (banExclude ? '除外' : '要確認') : next.delivered === false ? '送付できず' : '完了');
+      if (next.action === 'stop' && banExclude) r.set('理由・メモ', next.channelBan + 'で営業禁止の記載（設定：除外する。ほかの手段も送りません）');
+      else if (next.reason) r.set('理由・メモ', next.reason);
+      else if (next.delivered === false) r.set('理由・メモ', '使える手段をすべて試したが届かず（' + Object.keys(CH).filter(function (k) { return r.get(CH[k].cell) && r.get(CH[k].cell) !== '—'; }).map(function (k) { return k + '：' + r.get(CH[k].cell); }).join('・') + '）');
       r.set('最終更新', new Date());
       next.action === 'stop' ? stopped++ : done++;
       continue;
@@ -852,7 +911,7 @@ function nextStep_(row, opt) {
     var k = chs[i];
     var v = String(row[CH[k].cell] || '').trim();
     if (v === STOP_WORD && opt.stopOnBan) {
-      return { action: 'stop', cancel: chs.slice(i + 1).filter(function (x) { return String(row[CH[x].cell] || '') === '予定'; }), reason: k + 'で営業禁止の記載が見つかりました。ほかの手段も送ってよいか確かめてください' };
+      return { action: 'stop', channelBan: k, cancel: chs.slice(i + 1).filter(function (x) { return String(row[CH[x].cell] || '') === '予定'; }), reason: k + 'で営業禁止の記載が見つかりました。ほかの手段も送ってよいか確かめてください' };
     }
     if (v === '予定') {
       if (anyOk && opt.onlyIfFailed) { remaining = chs.slice(i).filter(function (x) { return String(row[CH[x].cell] || '') === '予定'; }); return { action: 'finish', cancel: remaining, reason: '' }; }
@@ -865,7 +924,7 @@ function nextStep_(row, opt) {
     var ms = at instanceof Date ? at.getTime() : (at ? new Date(at).getTime() : 0);
     if (ms) lastAt = Math.max(lastAt, ms);
   }
-  return { action: 'finish', cancel: [], reason: '' };
+  return { action: 'finish', cancel: [], reason: '', delivered: anyOk };
 }
 
 /* ---------------------------------------------------------------- ⑤ 結果の回収 */
@@ -1014,7 +1073,9 @@ function formTool_(bookId, tab) {
         if (want[key] == null) return;
         if (String(x[FORM.status - 1]).trim() === HOLD && x[FORM.ready - 1] === true) cand.push({ key: key, row: i + 2, ord: want[key] });
       });
-      cand.sort(function (a, b) { return a.ord - b.ord; }).slice(0, limit).forEach(function (c) { sh.getRange(c.row, FORM.status).setValue(''); ok[c.key] = true; });
+      var pickF = cand.sort(function (a, b) { return a.ord - b.ord; }).slice(0, limit);
+      pickF.forEach(function (c) { ok[c.key] = true; });
+      setCells_(sh, pickF.map(function (c) { return 'G' + c.row; }), ''); // まとめて1回で書く
       return ok;
     }
   };
@@ -1063,7 +1124,9 @@ function mailTool_(bookId, tab) {
       v.forEach(function (x, i) {
         var r = byId[String(x[MAIL.hubId - 1] || '').trim()];
         if (!r) return;
-        if (ctx && followup_(sh, bookId, MAIL.dataRow + i, x, r, ctx)) n++;
+        // 追撃の書き込みは1回に300行まで（残りは次の回。6分の上限の対策）
+        if (ctx && (ctx.fuWrites || 0) < 300 && !late_(ctx)) { if (followup_(sh, bookId, MAIL.dataRow + i, x, r, ctx)) { n++; ctx.fuWrites = (ctx.fuWrites || 0) + 1; } }
+        else if (ctx && !r.get('追撃') && String(x[MAIL.done - 1] || '').trim() === '済み') ctx.more = true;
         var done = String(x[MAIL.done - 1] || '').trim() === '済み';
         var err = String(x[MAIL.error - 1] || '').trim();
         var held = !done && !err && String(x[MAIL.approve - 1] || '').trim() !== '承認';
@@ -1093,7 +1156,9 @@ function mailTool_(bookId, tab) {
         if (want[key] == null) return;
         if (String(x[MAIL.body - 1] || '').trim() && String(x[MAIL.done - 1] || '').trim() !== '済み' && String(x[MAIL.approve - 1] || '').trim() !== '承認') cand.push({ key: key, row: MAIL.dataRow + i, ord: want[key] });
       });
-      cand.sort(function (a, b) { return a.ord - b.ord; }).slice(0, limit).forEach(function (c) { sh.getRange(c.row, MAIL.approve).setValue('承認'); ok[c.key] = true; });
+      var pickM = cand.sort(function (a, b) { return a.ord - b.ord; }).slice(0, limit);
+      pickM.forEach(function (c) { ok[c.key] = true; });
+      setCells_(sh, pickM.map(function (c) { return 'I' + c.row; }), '承認');
       return ok;
     }
   };
@@ -1152,6 +1217,12 @@ function followup_(sh, bookId, row, x, r, ctx) {
   if (String(x[MAIL.fuDone - 1] || '').trim() === '済み') {
     if (cur === '済み') return false;
     r.set('追撃', '済み'); r.set('最終更新', new Date());
+    return true;
+  }
+  // 返信が来て N列が「返信あり」などに書き換えられたら、追撃はしない
+  var nv = String(x[MAIL.state - 1] == null ? '' : x[MAIL.state - 1]).trim();
+  if (cur === '予定' && nv && nv !== '未返信' && nv.charAt(0) !== '=') {
+    r.set('追撃', 'しない（' + nv.slice(0, 20) + '）'); r.set('最終更新', new Date());
     return true;
   }
   var at = toDate_(x[MAIL.sentAt - 1]);
@@ -1289,7 +1360,7 @@ function masterTable_() {
   var head = sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(function (h) { return String(h).trim(); });
   var missing = MASTER_HEADERS.filter(function (h) { return head.indexOf(h) < 0; });
   // 版が上がって増えた列（追撃予定日・追撃など）は右端に足す。それ以外が無いときは止める
-  var added = ['追撃予定日', '追撃'];
+  var added = ['追撃予定日', '追撃', 'OFZA確認し直し'];
   var addable = missing.filter(function (h) { return added.indexOf(h) >= 0; });
   missing = missing.filter(function (h) { return added.indexOf(h) < 0; });
   if (missing.length) throw new Error('マスターの見出しが足りません：' + missing.join('、') + '（見出しの名前を変えないでください）');
@@ -1318,7 +1389,7 @@ function masterTable_() {
     rows: rows,
     keySet: function () {
       var k = {};
-      rows.forEach(function (r) { rowKeys_(rowObj_(r)).forEach(function (x) { k[x] = 1; }); });
+      rows.forEach(function (r) { var v = (r.get('会社名') || '') + '（' + r.get('管理ID') + '）'; rowKeys_(rowObj_(r)).forEach(function (x) { if (!k[x]) k[x] = v; }); });
       return k;
     },
     append: function (recs) {
@@ -1356,13 +1427,24 @@ function applyRecheck_(mt) {
   var ids = o.getRange(OFZA.dataRow, colIndex_(OFZA.caseId), o.getLastRow() - OFZA.dataRow + 1, 1).getDisplayValues();
   var rowOf = {};
   ids.forEach(function (x, i) { if (x[0]) rowOf[String(x[0]).trim()] = OFZA.dataRow + i; });
+  var cells = [];
   mt.rows.forEach(function (r) {
-    if (r.get('_recheck') !== 1) return;
+    var rc = r.get('_recheck');
+    if (rc !== 1 && rc !== 2) return;
     var row = rowOf[r.get('管理ID')];
-    if (row) [OFZA.bm, OFZA.af, OFZA.at, OFZA.status].forEach(function (L) { o.getRange(row, colIndex_(L)).clearContent(); });
+    if (row) [OFZA.bm, OFZA.af, OFZA.at, OFZA.status].forEach(function (L) { cells.push(L + row); });
     r.set('_recheck', 0);
-    r.set('状況', '送付中');
+    r.set('状況', rc === 1 ? '送付中' : 'OFZA待ち');
   });
+  setCells_(o, cells, null); // まとめて消す
+}
+
+// 離れたセルに同じ値を入れる（value が null なら消す）。1000セルずつ1回の呼び出しで書く
+function setCells_(sh, a1s, value) {
+  for (var i = 0; i < a1s.length; i += 1000) {
+    var rl = sh.getRangeList(a1s.slice(i, i + 1000));
+    if (value === null) rl.clearContent(); else rl.setValue(value);
+  }
 }
 
 /* ================================================================ 各ツールのブックを確かめる（メニュー） */
