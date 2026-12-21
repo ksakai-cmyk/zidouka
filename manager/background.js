@@ -1,0 +1,247 @@
+// 営業オート管理 - 裏方：統合ブックと4つのツールに指示を出し、1分ごとに様子を見て次へ進める
+importScripts('core.js');
+
+const ALARM = 'mgr-tick';
+const LOG_MAX = 300;
+const REFILL_GAP_MS = 6 * 3600000;      // 同じ案件の補充は6時間あける
+const REFILL_CHECK_MS = 30 * 60000;     // 補充が要るかは30分ごとに見る
+const OFZA_TIMEOUT_MS = 6 * 3600000;    // OFZA 照合を待つのは6時間まで
+const STEP_TIMEOUT_MS = 12 * 3600000;   // 1つのツールの手順を待つのは12時間まで
+
+const get = async (k) => (await chrome.storage.local.get(k))[k];
+const set = (o) => chrome.storage.local.set(o);
+
+async function log(text, warn) {
+  const logs = (await get('mgr_log')) || [];
+  logs.unshift({ at: Date.now(), text: String(text), warn: !!warn });
+  await set({ mgr_log: logs.slice(0, LOG_MAX) });
+}
+
+// ---------- 統合ブック ----------
+async function hub(body) {
+  const s = (await get('mgr_settings')) || {};
+  const url = String(s.hubUrl || '').trim();
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/.test(url)) throw new Error('統合ブックのウェブアプリURLを設定してください');
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ token: s.hubToken || '' }, body)), redirect: 'follow' });
+  const j = await r.json().catch(() => null);
+  if (!j) throw new Error(`統合ブックから返事がありません（HTTP ${r.status}）`);
+  if (!j.ok) throw new Error(j.error || '統合ブックでエラー');
+  return j;
+}
+
+// ---------- 4つのツール ----------
+async function findTools() {
+  const all = await chrome.management.getAll();
+  const out = {};
+  for (const [key, t] of Object.entries(MGR.TOOLS)) {
+    const e = all.find((x) => x.name === t.name && x.type === 'extension');
+    out[key] = e ? { id: e.id, enabled: e.enabled, version: e.version } : null;
+  }
+  return out;
+}
+async function tool(key, cmd, extra) {
+  const tools = await findTools();
+  const t = tools[key];
+  if (!t) return { ok: false, error: `${MGR.TOOLS[key].label}（${MGR.TOOLS[key].name}）が入っていません` };
+  if (!t.enabled) return { ok: false, error: `${MGR.TOOLS[key].label} が無効になっています（chrome://extensions でオンに）` };
+  try {
+    const r = await chrome.runtime.sendMessage(t.id, Object.assign({ cmd }, extra || {}));
+    return r || { ok: false, error: '返事がありません（ツールを新しい版に入れ替えてください）' };
+  } catch (e) {
+    return { ok: false, error: `${MGR.TOOLS[key].label} に届きません（新しい版に入れ替えて、拡張機能を再読み込みしてください）：${e.message}` };
+  }
+}
+
+// ---------- 実行（案件・件数・流し方） ----------
+async function startJob({ anken, count, mode }) {
+  const cur = await get('mgr_job');
+  if (cur && cur.phase !== 'done') return { ok: false, error: '実行中の指示があります。終わるか「止める」を押してから始めてください' };
+  const kind = MGR.KIND[mode];
+  if (!kind) return { ok: false, error: '流し方を選んでください' };
+  const r = await hub({ action: 'release', anken, count, mode });
+  await log(`統合ブック：${r.result}`);
+  const job = { anken, count, mode, kind, sheets: r.sheets || {}, startedAt: Date.now(), round: 0, dispatched: false,
+    phase: kind === 'send' ? 'tools' : 'ofza', steps: [], i: 0, ofzaSince: Date.now() };
+  if (job.phase === 'tools') job.steps = MGR.buildSteps('send', job.sheets);
+  await set({ mgr_job: job });
+  if (job.phase === 'ofza') {
+    const o = await tool('ofza', 'runNow');
+    await log(o.ok ? 'OFZA 照合：残りがなくなるまで照合を始めました' : 'OFZA 照合を始められません：' + o.error, !o.ok);
+  }
+  await ensureAlarm();
+  tick();
+  return { ok: true, result: r.result };
+}
+
+// 追撃：統合ブックで「追撃の日を過ぎた」行があれば、一括送信ツールの追撃モードで送る
+async function startFollowup(auto) {
+  const cur = await get('mgr_job');
+  if (cur && cur.phase !== 'done') return { ok: false, error: '実行中の指示があります。終わってから追撃を送ります' };
+  await hubRun(null);
+  const st = await hub({ action: 'status' });
+  const due = MGR.sumOf(st.ankens, 'すべて', 'followupDue');
+  if (!due) { if (!auto) await log('追撃の日を過ぎた会社はありません'); return { ok: true, result: '追撃の対象なし' }; }
+  const steps = MGR.followupSteps(st.sheets);
+  if (!steps.length) return { ok: false, error: 'メールの案件シートが分かりません' };
+  const job = { anken: 'すべて', count: due, mode: '追撃メール', kind: 'followup', sheets: st.sheets, startedAt: Date.now(), round: 0, phase: 'tools', steps, i: 0 };
+  await set({ mgr_job: job });
+  await log(`追撃の日を過ぎた ${due.toLocaleString()}件に、追撃メールを送ります${auto ? '（毎日の自動）' : ''}`);
+  await ensureAlarm();
+  tick();
+  return { ok: true, result: `追撃 ${due}件` };
+}
+
+async function stopJob() {
+  const job = await get('mgr_job');
+  if (job && job.phase !== 'done') {
+    job.phase = 'done'; job.endedAt = Date.now(); job.stopped = true;
+    await set({ mgr_job: job });
+    await tool('form', 'stop');
+    await log('止めました（フォーム送信ツールも止めました。一括送信ツールは操作画面の「停止」で止めてください）', true);
+  }
+  return { ok: true };
+}
+
+let ticking = false;
+async function tick() {
+  if (ticking) return;
+  ticking = true;
+  try { await tickJob(); await tickFollowup(); await tickRefill(); }
+  catch (e) { await log('エラー：' + e.message, true); }
+  finally { ticking = false; }
+}
+
+async function hubRun(job) {
+  try {
+    const r = await hub({ action: 'run' });
+    if (/配布/.test(r.result || '')) { if (job) job.dispatched = true; await log('統合ブック：' + r.result); }
+    return r;
+  } catch (e) { await log('統合ブックを動かせません：' + e.message, true); return null; }
+}
+
+async function tickJob() {
+  const job = await get('mgr_job');
+  if (!job || job.phase === 'done') return;
+  const now = Date.now();
+  if (job.phase === 'ofza') {
+    await hubRun(job);
+    const st = await hub({ action: 'status' });
+    const waiting = MGR.sumOf(st.ankens, job.anken, 'waiting');
+    const o = await tool('ofza', 'status');
+    if (o.ok && !o.running && waiting > 0) await tool('ofza', 'runNow');
+    if (o.ok && o.loggedIn === false) await log('OFZA にログインしていません。ログインした OFZA のタブを開いてください', true);
+    if (waiting > 0 && now - job.ofzaSince < OFZA_TIMEOUT_MS) { job.waitingLeft = waiting; await set({ mgr_job: job }); return; }
+    if (waiting > 0) await log(`OFZA 照合が ${waiting}件残ったまま6時間たちました。照合が終わった分だけ先へ進めます`, true);
+    else await log('OFZA 照合が終わりました。振り分けて各ツールに配ります');
+    await hubRun(job);
+    job.phase = 'tools'; job.steps = MGR.buildSteps(job.kind, job.sheets); job.i = 0; job.dispatched = false;
+    await set({ mgr_job: job });
+  }
+  if (job.phase === 'tools') {
+    await hubRun(job);
+    const step = job.steps[job.i];
+    if (!step) {
+      // 送れなかった会社が次の手段（メール・DM）に回ったら、もう一巡する（最大3巡）
+      if (job.kind !== 'prep' && job.kind !== 'followup' && job.dispatched && job.round < 3) {
+        job.round++; job.dispatched = false; job.steps = MGR.buildSteps('all', job.sheets); job.i = 0;
+        await log(`次の手段に回った会社があるので、もう一巡します（${job.round}巡目）`);
+        await set({ mgr_job: job });
+        return;
+      }
+      job.phase = 'done'; job.endedAt = now;
+      await set({ mgr_job: job });
+      const msg = `終わりました：${job.anken}・${job.count}件・${job.mode}`;
+      await log(msg);
+      chrome.notifications.create({ type: 'basic', iconUrl: 'icons/icon48.png', title: '営業オート管理', message: msg });
+      return;
+    }
+    const label = `${MGR.TOOLS[step.tool].label}「${step.sheet}」の${MGR.CMD_LABEL[step.cmd]}`;
+    if (!step.startedAt) {
+      const r = await tool(step.tool, step.cmd, { sheet: step.sheet });
+      step.startedAt = now;
+      if (!r.ok) { await log(`${label}を始められません：${r.error}`, true); step.done = true; job.i++; }
+      else await log(`${label}を始めました`);
+      await set({ mgr_job: job });
+      return;
+    }
+    const st = await tool(step.tool, 'status');
+    if (MGR.stepDone(step, st, now) || now - step.startedAt > STEP_TIMEOUT_MS) {
+      if (!step.noWait) await log(`${label}が終わりました`);
+      step.done = true; job.i++;
+      await set({ mgr_job: job });
+    }
+  }
+}
+
+// 毎日決まった時刻に、追撃の日を過ぎた分を送る（設定でオンのとき）
+async function tickFollowup() {
+  const s = (await get('mgr_settings')) || {};
+  if (!s.autoFollowup) return;
+  const job = await get('mgr_job');
+  if (job && job.phase !== 'done') return;
+  const last = await get('mgr_followup_at');
+  if (!MGR.followupTime(Date.now(), Number(s.followupHour) || 10, last)) return;
+  await set({ mgr_followup_at: Date.now() });
+  const r = await startFollowup(true);
+  if (!r.ok) await log('追撃を始められません：' + r.error, true);
+}
+
+// ストックが目標より少ない案件があれば、リスト作成ツールに補充を頼む（設定でオンのとき）
+async function tickRefill() {
+  const s = (await get('mgr_settings')) || {};
+  if (!s.autoRefill) return;
+  const last = (await get('mgr_refill_check')) || 0;
+  if (Date.now() - last < REFILL_CHECK_MS) return;
+  await set({ mgr_refill_check: Date.now() });
+  const st = await hub({ action: 'status' });
+  const l = await tool('list', 'status');
+  if (!l.ok || l.searching || l.waiting) return;
+  const lastAt = (await get('mgr_refill_at')) || {};
+  const t = MGR.refillTarget(st.ankens, lastAt, Date.now(), REFILL_GAP_MS);
+  if (!t) return;
+  const r = await tool('list', 'refill', { anken: t.name });
+  lastAt[t.name] = Date.now();
+  await set({ mgr_refill_at: lastAt });
+  await log(r.ok ? `案件「${t.name}」のストックが ${t.shortage.toLocaleString()}件足りないので、リスト作成ツールに補充を頼みました` : '補充を頼めません：' + r.error, !r.ok);
+}
+
+async function ensureAlarm() {
+  const a = await chrome.alarms.get(ALARM);
+  if (!a) await chrome.alarms.create(ALARM, { periodInMinutes: 1 });
+}
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === ALARM) tick(); });
+chrome.runtime.onInstalled.addListener(ensureAlarm);
+chrome.runtime.onStartup.addListener(ensureAlarm);
+chrome.action.onClicked.addListener(async () => {
+  const url = chrome.runtime.getURL('manager.html');
+  const tabs = await chrome.tabs.query({ url });
+  if (tabs.length) { await chrome.tabs.update(tabs[0].id, { active: true }); await chrome.windows.update(tabs[0].windowId, { focused: true }); }
+  else chrome.tabs.create({ url });
+});
+
+// 画面からの頼みごと
+chrome.runtime.onMessage.addListener((m, sender, reply) => {
+  if (sender.id !== chrome.runtime.id) return;
+  (async () => {
+    if (m.type === 'tools') {
+      const found = await findTools();
+      const out = {};
+      for (const k of Object.keys(MGR.TOOLS)) out[k] = { found: found[k], status: found[k] && found[k].enabled ? await tool(k, 'status') : null };
+      return { ok: true, tools: out };
+    }
+    if (m.type === 'hubStatus') return hub({ action: 'status' });
+    if (m.type === 'start') return startJob(m);
+    if (m.type === 'stop') return stopJob();
+    if (m.type === 'followup') return startFollowup(false);
+    if (m.type === 'refill') {
+      const r = await tool('list', 'refill', { anken: m.anken });
+      await log(r.ok ? `案件「${m.anken}」の補充をリスト作成ツールに頼みました` : '補充を頼めません：' + r.error, !r.ok);
+      return r;
+    }
+    if (m.type === 'ofzaNow') return tool('ofza', 'runNow');
+    if (m.type === 'hubRun') return hub({ action: 'run' });
+    return { ok: false, error: '知らない操作です' };
+  })().then(reply, (e) => reply({ ok: false, error: e.message }));
+  return true;
+});
+ensureAlarm();

@@ -139,7 +139,7 @@ async function dmFlowTests() {
         return [{}];
       }, registerContentScripts: async () => {}, unregisterContentScripts: async () => {} },
       alarms: { create: (n, o) => calls.push('alarm ' + n + (o && o.when ? ' +' + Math.round((o.when - Date.now()) / 1000) + 's' : '')), clear: () => {}, onAlarm: { addListener: (f) => handlers.alarm.push(f) } },
-      runtime: { onMessage: listener(), onInstalled: listener(), onStartup: listener() }, power: { requestKeepAwake() {}, releaseKeepAwake() {} },
+      runtime: { onMessage: listener(), onMessageExternal: listener(), onInstalled: listener(), onStartup: listener() }, power: { requestKeepAwake() {}, releaseKeepAwake() {} },
       action: { setBadgeText() {}, setBadgeBackgroundColor() {} }
     };
     const sheet = [];

@@ -1,0 +1,187 @@
+// 5つの拡張機能を Chromium に入れて、営業オート管理 → 統合ブック・4ツールの連携を確かめる
+// 使い方：node manager/tests/e2e.js <証明書.pem> <鍵.pem>
+//   - 統合ブック（hub/Code.gs）はメモリ上の Apps Script のまね（hub/tests/fake-gas.js）で動かし、
+//     https://script.google.com/macros/s/HUBTEST/exec に見えるようにする（--host-resolver-rules）
+//   - Playwright と Chromium が必要
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const https = require('https');
+const assert = require('assert');
+const { chromium } = require('playwright');
+const { FakeBook, makeGlobals } = require('../../hub/tests/fake-gas');
+
+const ROOT = path.join(__dirname, '..', '..');
+const [CERT, KEY] = process.argv.slice(2);
+const PORT = 8443;
+const MANAGER_ID = 'efegmjjnimbfnklhkeobcjgjnnhdngje';
+let pass = 0, fail = 0;
+async function test(name, fn) {
+  try { await fn(); pass++; console.log('  ok  ' + name); }
+  catch (e) { fail++; console.log('  NG  ' + name + '\n      ' + String(e && e.stack || e).split('\n').slice(0, 4).join('\n      ')); }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms, what) {
+  const t0 = Date.now();
+  for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('待ちきれません：' + what); await sleep(300); }
+}
+
+// ---------- 統合ブック（まね） ----------
+const G = makeGlobals({ pages: {} });
+vm.createContext(G);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'hub', 'Code.gs'), 'utf8'), G);
+const hub = G.SpreadsheetApp.getActiveSpreadsheet();
+const FORM_ID = 'FORMBOOK_0000000000000000000000000', MAIL_ID = 'MAILBOOK_0000000000000000000000000';
+const fb = new FakeBook(FORM_ID); G.__books[FORM_ID] = fb;
+const fs1 = fb.insertSheet('送信リスト');
+['会社名', 'HP（トップURL）', '電話番号（管理用）', '件名', '本文', '本文作成済み', 'ステータス', '送信日時', '理由（要手動など）', '本文文字数', '③ジャンル指定（任意）', '問い合わせ先指定URL（任意・Instagram可）'].forEach((h, i) => fs1.put(1, i + 1, h));
+const mb = new FakeBook(MAIL_ID); G.__books[MAIL_ID] = mb;
+const ms = mb.insertSheet('全ジャンル');
+['店舗名', '電話番号', 'HP', 'メールアドレス', '問い合わせフォーム', '特集名', '件名', '本文', '送信承認', '下書き', '送信日時', 'エラー内容', '本文パターン', '状況', '追撃件名', '追撃文', '下書き（追撃）', '急ぎ'].forEach((h, i) => ms.put(2, i + 1, h));
+G.setupHub();
+const cfg = hub.getSheetByName('設定');
+const cfgSet = (k, v) => { const keys = cfg.getRange(1, 1, cfg.getLastRow(), 1).getValues(); cfg.put(keys.findIndex((r) => r[0] === k) + 1, 2, v); };
+cfgSet('フォーム送信ブックID', FORM_ID); cfgSet('メール送信ブックID', MAIL_ID); cfgSet('HPからInstagramを探す', 'いいえ'); cfgSet('営業お断りの文面を確認する', 'いいえ');
+const TOKEN = G.readCfg_()['合言葉（ツール連携）'];
+const calls = [];
+const server = https.createServer({ cert: fs.readFileSync(CERT), key: fs.readFileSync(KEY) }, (req, res) => {
+  let body = '';
+  req.on('data', (c) => { body += c; });
+  req.on('end', () => {
+    const u = new URL(req.url, 'https://script.google.com');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    if (!/^\/macros\/s\/HUBTEST\/exec/.test(u.pathname)) { res.statusCode = 404; res.end('{"ok":false,"error":"テスト用サーバーにない URL"}'); return; }
+    try {
+      const out = req.method === 'POST' ? G.doPost({ postData: { contents: body } }) : G.doGet({ parameter: Object.fromEntries(u.searchParams) });
+      const j = JSON.parse(out.getContent());
+      calls.push({ action: (req.method === 'POST' ? JSON.parse(body || '{}') : Object.fromEntries(u.searchParams)).action, ok: j.ok });
+      res.end(out.getContent());
+    } catch (e) { res.statusCode = 500; res.end(JSON.stringify({ ok: false, error: String(e) })); }
+  });
+});
+
+(async () => {
+  await new Promise((r) => server.listen(PORT, '127.0.0.1', r));
+  const exts = ['manager', 'list-scraper', 'ofza-tool', 'form-sender/extension', 'mail-tool/extension'].map((p) => path.join(ROOT, p));
+  const ctx = await chromium.launchPersistentContext(fs.mkdtempSync('/tmp/e2e-prof-'), {
+    headless: true, channel: 'chromium',
+    args: [`--disable-extensions-except=${exts.join(',')}`, `--load-extension=${exts.join(',')}`,
+      `--host-resolver-rules=MAP script.google.com 127.0.0.1:${PORT}`, '--ignore-certificate-errors', '--no-proxy-server'],
+  });
+  const sws = await until(() => { const w = ctx.serviceWorkers(); return w.length >= 5 && w; }, 20000, '5つの拡張機能の起動');
+  const ids = [...new Set(sws.map((w) => new URL(w.url()).host))];
+
+  await test('5つの拡張機能が入り、営業オート管理の ID が決まった値になる', async () => {
+    assert.strictEqual(ids.length, 5, ids.join(','));
+    assert.ok(ids.includes(MANAGER_ID), '営業オート管理の ID：' + ids.join(','));
+  });
+
+  const page = await ctx.newPage();
+  await page.goto(`chrome-extension://${MANAGER_ID}/manager.html`);
+  const send = (m) => page.evaluate((m) => chrome.runtime.sendMessage(m), m);
+
+  await test('管理ツールから4つのツールが見つかり、全部が返事をする', async () => {
+    const r = await send({ type: 'tools' });
+    assert.ok(r.ok);
+    for (const k of ['list', 'ofza', 'form', 'mail']) {
+      assert.ok(r.tools[k].found, k + ' が見つからない');
+      assert.ok(r.tools[k].status && r.tools[k].status.ok, k + '：' + JSON.stringify(r.tools[k].status));
+      assert.strictEqual(r.tools[k].status.tool, k);
+    }
+  });
+
+  await test('管理ツール以外の拡張機能からの指示は、ツールが受け付けない', async () => {
+    const other = sws.find((w) => new URL(w.url()).host !== MANAGER_ID);
+    const listId = (await send({ type: 'tools' })).tools.list.found.id;
+    const r = await other.evaluate((id) => new Promise((res) => {
+      try { chrome.runtime.sendMessage(id, { cmd: 'status' }, (x) => res({ x: x || null, err: chrome.runtime.lastError && chrome.runtime.lastError.message })); } catch (e) { res({ err: e.message }); }
+    }), listId);
+    assert.ok(!r.x, '返事をしてはいけない：' + JSON.stringify(r));
+  });
+
+  await test('画面で統合ブックの URL・合言葉を保存すると、統合ブックとつながる', async () => {
+    await page.fill('#hubUrl', `https://script.google.com/macros/s/HUBTEST/exec`);
+    await page.fill('#hubToken', TOKEN);
+    await page.click('#btn-save');
+    await until(async () => /つながりました/.test(await page.textContent('#save-msg')), 15000, '接続の確認');
+    await until(async () => /全ジャンル/.test(await page.textContent('#ankens')), 15000, '案件の表');
+    assert.ok(/上限なし/.test(await page.textContent('#ankens')), 'ストック目標は上限なし');
+  });
+
+  await test('リスト作成ツールから送った形で取り込み、重複は外す', async () => {
+    const post = (o) => JSON.parse(G.doPost({ postData: { contents: JSON.stringify(Object.assign({ token: TOKEN }, o)) } }).getContent());
+    const rows = [];
+    for (let i = 1; i <= 6; i++) rows.push({ '会社名': 'テスト' + i + '社', 'URL': `https://t${i}.example.jp/`, '電話番号': '03-0000-000' + i, 'メールアドレス': `info@t${i}.example.jp`, '問い合わせURL': `https://t${i}.example.jp/contact/`, '問い合わせの種類': 'フォーム' });
+    rows.push({ '会社名': 'テスト1社（重複）', 'URL': 'https://t1.example.jp/', '電話番号': '03-0000-0001' });
+    const r = post({ action: 'import', anken: '全ジャンル', rows });
+    assert.deepStrictEqual([r.ok, r.added, r.skipped], [true, 6, 1]);
+  });
+
+  await test('実行（全ジャンル・3件・OFZA〜送付まで）で、統合ブックが流し、OFZA 照合に指示が届く', async () => {
+    const r = await send({ type: 'start', anken: '全ジャンル', count: 3, mode: 'OFZA〜送付まで（一括）' });
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.ok(/3件を送付まで流しました/.test(r.result), r.result);
+    const job = await page.evaluate(() => chrome.storage.local.get('mgr_job').then((x) => x.mgr_job));
+    assert.strictEqual(job.phase, 'ofza');
+    const logs = await page.evaluate(() => chrome.storage.local.get('mgr_log').then((x) => x.mgr_log.map((l) => l.text)));
+    assert.ok(logs.some((t) => /OFZA 照合：残りがなくなるまで照合を始めました|OFZA 照合を始められません/.test(t)), logs.slice(0, 5).join(' / '));
+    assert.ok(calls.some((c) => c.action === 'release' && c.ok));
+  });
+
+  await test('OFZA の結果が入ると、振り分けてフォーム送信ツールのタブに配り、フォーム送信ツールに本文作成→送信を指示する', async () => {
+    const o = hub.getSheetByName('OFZA確認');
+    for (let r = 2; r <= o.getLastRow(); r++) if (o.cell(r, 8)) { o.put(r, 65, 'ofza問題なし'); o.put(r, 32, '照合済み'); }
+    await page.evaluate(() => chrome.storage.local.get('mgr_job').then(({ mgr_job: j }) => { j.ofzaSince = 0; return chrome.storage.local.set({ mgr_job: j }); }));
+    // 1分ごとの見回りを待たずに進める
+    for (let i = 0; i < 3; i++) { await page.evaluate(() => chrome.alarms.create('mgr-tick', { when: Date.now() + 10, periodInMinutes: 1 })); await sleep(2500); }
+    const job = await page.evaluate(() => chrome.storage.local.get('mgr_job').then((x) => x.mgr_job));
+    assert.strictEqual(job.phase, 'tools', JSON.stringify(job).slice(0, 300));
+    let n = 0; for (let r = 2; r <= fs1.getLastRow(); r++) if (/^テスト/.test(fs1.cell(r, 1) || '')) n++;
+    assert.strictEqual(n, 3, 'フォーム送信ツールのタブに3社');
+    assert.ok(job.steps[0] && job.steps[0].tool === 'form' && job.steps[0].cmd === 'composeThenSend' && job.steps[0].startedAt, JSON.stringify(job.steps));
+    const logs = await page.evaluate(() => chrome.storage.local.get('mgr_log').then((x) => x.mgr_log.map((l) => l.text)));
+    assert.ok(logs.some((t) => /フォーム・DM 送信「送信リスト」の本文作成 → 送信を(始めました|始められません)/.test(t)), logs.slice(0, 6).join(' / '));
+  });
+
+  await test('止めると、フォーム送信ツールにも止める指示が届く', async () => {
+    const r = await send({ type: 'stop' });
+    assert.ok(r.ok);
+    const job = await page.evaluate(() => chrome.storage.local.get('mgr_job').then((x) => x.mgr_job));
+    assert.strictEqual(job.phase, 'done');
+  });
+
+  await test('追撃：メールを送った行に4営業日後の追撃を入れ、追撃の日を過ぎたら一括送信ツールを追撃モードで開く', async () => {
+    // メールの行を1つ作って「送った」ことにする
+    const mt = G.masterTable_();
+    const r0 = mt.rows.find((r) => r.get('会社名') === 'テスト4社');
+    r0.set('状況', '送付中'); r0.set('送る手段', 'メール'); r0.set('メール', '配布済み'); r0.set('OFZA確認', 'ofza問題なし'); r0.set('OFZA確認日時', new Date()); mt.flush();
+    ms.put(3, 1, 'テスト4社'); ms.put(3, 4, 'info@t4.example.jp'); ms.put(3, 7, 'ご案内'); ms.put(3, 8, 'テスト4社\n佐藤様\n本文'); ms.put(3, 9, '承認'); ms.put(3, 10, '済み');
+    ms.put(3, 11, new Date(Date.now() - 20 * 86400000)); ms.put(3, 19, r0.get('管理ID'));
+    const tp = mb.insertSheet('雛形_投入'); tp.put(1, 1, '追撃の件名（任意）'); tp.put(1, 2, '【再送】ご案内'); tp.put(2, 1, '追撃本文の雛形（任意）'); tp.put(2, 2, '①\n②\n先日の件です');
+    const r = await send({ type: 'followup' });
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.ok(/追撃 1件/.test(r.result), r.result);
+    assert.ok(/^=IF\(AND\(Q3<>"済み",TODAY\(\)>=DATE\(/.test(ms.cell(3, 14)), ms.cell(3, 14));
+    assert.strictEqual(ms.cell(3, 16), 'テスト4社\n佐藤様\n先日の件です');
+    for (let i = 0; i < 2; i++) { await page.evaluate(() => chrome.alarms.create('mgr-tick', { when: Date.now() + 10, periodInMinutes: 1 })); await sleep(2500); }
+    const ctl = await until(() => ctx.pages().find((p) => /control\.html/.test(p.url())), 10000, '一括送信ツールの操作画面');
+    await until(async () => /追撃の送付を始めます|対象シート「全ジャンル」が選択肢にありません/.test(await ctl.textContent('body').catch(() => '')), 15000, '一括送信ツールのログ');
+    const logs = await page.evaluate(() => chrome.storage.local.get('mgr_log').then((x) => x.mgr_log.map((l) => l.text)));
+    assert.ok(logs.some((t) => /メール送信「全ジャンル」の追撃メールの送付を始めました/.test(t)), logs.slice(0, 6).join(' / '));
+  });
+
+  await test('補充：リスト作成ツールに頼むと、リスト作成ツールの画面が開き、依頼が残る', async () => {
+    await send({ type: 'stop' });
+    const r = await send({ type: 'refill', anken: '全ジャンル' });
+    assert.ok(r.ok, JSON.stringify(r));
+    await until(() => ctx.pages().find((p) => /app\.html/.test(p.url())), 10000, 'リスト作成ツールの画面');
+    const t = await send({ type: 'tools' });
+    assert.ok(t.tools.list.status.waiting || t.tools.list.status.last, JSON.stringify(t.tools.list.status));
+  });
+
+  await ctx.close();
+  server.close();
+  console.log(`\n${pass} 件 OK / ${fail} 件 NG`);
+  process.exit(fail ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

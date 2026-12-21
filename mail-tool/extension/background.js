@@ -8,3 +8,30 @@ chrome.action.onClicked.addListener(async () => {
   }
   await chrome.windows.create({ url, type: 'popup', width: 760, height: 860 });
 });
+
+// 管理ツール（営業オート管理）からの指示（v2.5）：操作画面を開いて、本文作成・送付を始める
+const MANAGER_ID = 'efegmjjnimbfnklhkeobcjgjnnhdngje';
+chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
+  if (!sender || sender.id !== MANAGER_ID || !msg) return;
+  (async () => {
+    const url = chrome.runtime.getURL('control.html');
+    if (msg.cmd === 'status') {
+      const tabs = await chrome.tabs.query({ url });
+      const { mgrMail, settings } = await chrome.storage.local.get(['mgrMail', 'settings']);
+      return { ok: true, tool: 'mail', version: chrome.runtime.getManifest().version, open: tabs.length > 0, last: mgrMail || null, sheet: (settings && settings.sheet) || '', requireApproval: !!(settings && settings.requireApproval) };
+    }
+    if (['both', 'compose', 'send', 'followup'].includes(msg.cmd)) {
+      const hash = '#auto=' + msg.cmd + (msg.sheet ? '&sheet=' + encodeURIComponent(msg.sheet) : '');
+      const tabs = await chrome.tabs.query({ url });
+      if (tabs.length) {
+        await chrome.tabs.update(tabs[0].id, { url: url + hash });
+        await chrome.windows.update(tabs[0].windowId, { focused: true });
+      } else {
+        await chrome.windows.create({ url: url + hash, type: 'popup', width: 760, height: 860 });
+      }
+      return { ok: true };
+    }
+    return { ok: false, error: '知らない指示です：' + msg.cmd };
+  })().then(sendResponse, (e) => sendResponse({ ok: false, error: e.message }));
+  return true;
+});

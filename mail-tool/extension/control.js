@@ -675,6 +675,38 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('btnStop').addEventListener('click', () => { stopRequested = true; setStatus('停止します…'); });
   $('btnClearLog').addEventListener('click', async () => { $('log').textContent = ''; await chrome.storage.local.set({ logLines: [] }); });
   $('btnCopyLog').addEventListener('click', () => navigator.clipboard.writeText($('log').textContent));
+  managerAuto();
 });
+
+/* ---------- 管理ツール（営業オート管理）からの指示（v2.5） ----------
+ * background が control.html#auto=both|compose|send&sheet=… で開く（開いていればハッシュを変える）。
+ * 統合ブックが「送ってよい行」だけに I「承認」を入れるので、指示で動くときは「I列が承認の行だけ送る」をオンにする */
+async function managerAuto() {
+  const m = location.hash.match(/^#auto=(both|compose|send|followup)(?:&sheet=(.*))?$/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname);
+  if (running || composing) { await log('管理ツールの指示：実行中なので、今回の指示は飛ばしました'); return; }
+  const sheet = m[2] ? decodeURIComponent(m[2]) : '';
+  if (sheet) {
+    if (![...$('sheet').options].some((o) => o.value === sheet)) { await log(`管理ツールの指示：対象シート「${sheet}」が選択肢にありません。指示を飛ばしました`); return; }
+    $('sheet').value = sheet;
+  }
+  $('requireApproval').checked = true;
+  $('draftOnly').checked = false;
+  // 追撃は「追撃」モード、それ以外は「初回」モードで動かす（終わったら初回に戻す）
+  $('kind').value = m[1] === 'followup' ? 'followup' : 'first';
+  await saveSettings();
+  await chrome.storage.local.set({ mgrMail: { state: 'running', what: m[1], sheet: $('sheet').value, at: Date.now() } });
+  await log(`管理ツールの指示：${m[1] === 'both' ? '本文作成 → 送付' : m[1] === 'compose' ? '本文作成' : m[1] === 'followup' ? '追撃の送付' : '送付'}を始めます（対象シート「${$('sheet').value}」・I列が承認の行だけ送る）`);
+  try {
+    if (m[1] === 'both') await composeThenSend();
+    else if (m[1] === 'compose') await composeRun();
+    else await start();
+  } finally {
+    if (m[1] === 'followup') { $('kind').value = 'first'; await saveSettings(); }
+    await chrome.storage.local.set({ mgrMail: { state: 'done', what: m[1], sheet: $('sheet').value, at: Date.now() } });
+  }
+}
+window.addEventListener('hashchange', managerAuto);
 
 window.addEventListener('beforeunload', (e) => { if (running || composing) { e.preventDefault(); e.returnValue = ''; } });

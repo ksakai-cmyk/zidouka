@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>営業オート管理</title>
+<style>
+  :root{--pri:#1f5fbf;--bd:#d6dce5;--mut:#5b6573;--warn:#b42318;--ok:#067647}
+  body{font:14px/1.6 system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif;margin:0;background:#f5f7fa;color:#1d2430}
+  .wrap{max-width:1040px;margin:0 auto;padding:18px}
+  h1{font-size:19px;margin:0 0 12px}
+  h2{font-size:15px;margin:0 0 8px}
+  .card{background:#fff;border:1px solid var(--bd);border-radius:10px;padding:14px 16px;margin-bottom:14px}
+  label{display:block;margin:6px 0}
+  input[type=text],input[type=password],input[type=number],select{width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid var(--bd);border-radius:6px;font:inherit}
+  .row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
+  .row>label{flex:1;min-width:160px}
+  button{font:inherit;padding:7px 14px;border-radius:6px;border:1px solid var(--bd);background:#fff;cursor:pointer}
+  button.pri{background:var(--pri);border-color:var(--pri);color:#fff}
+  button.danger{color:var(--warn);border-color:var(--warn)}
+  button:disabled{opacity:.5;cursor:default}
+  table{border-collapse:collapse;width:100%}
+  th,td{border-bottom:1px solid var(--bd);padding:6px 8px;text-align:right;white-space:nowrap}
+  th:first-child,td:first-child{text-align:left}
+  th{background:#f0f3f7;font-weight:600}
+  .mut{color:var(--mut)}
+  .warn{color:var(--warn)}
+  .ok{color:var(--ok)}
+  .tools{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  .tool{border:1px solid var(--bd);border-radius:8px;padding:8px 10px}
+  .tool b{display:block}
+  #log{max-height:320px;overflow:auto;font-size:13px;margin:0;padding:0;list-style:none}
+  #log li{border-bottom:1px solid #eef1f5;padding:3px 0}
+  .steps li.done{color:var(--mut);text-decoration:line-through}
+  .steps li.cur{font-weight:600}
+  .chk{display:flex;gap:6px;align-items:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>営業オート管理</h1>
+
+  <div class="card">
+    <h2>実行する</h2>
+    <div class="row">
+      <label>案件<select id="anken"></select></label>
+      <label style="max-width:140px">件数<input type="number" id="count" min="1" value="500" list="counts"><datalist id="counts"><option value="50"><option value="100"><option value="300"><option value="500"><option value="1000"><option value="2000"></datalist></label>
+      <label style="flex:2">流し方<select id="mode"></select></label>
+      <div><button class="pri" id="btn-start" type="button">実行</button> <button class="danger" id="btn-stop" type="button">止める</button></div>
+    </div>
+    <div class="mut" id="mode-note" style="margin-top:6px"></div>
+    <div id="job" style="margin-top:10px"></div>
+  </div>
+
+  <div class="card">
+    <h2>案件ごとの件数 <button id="btn-reload" type="button" style="float:right">読み直す</button></h2>
+    <div id="ankens" class="mut">読み込み中…</div>
+    <label class="chk" style="margin-top:8px"><input type="checkbox" id="autoRefill">ストック目標を入れた案件で、ストックが目標より少なければ、リスト作成ツールに自動で補充を頼む（30分ごとに確認・同じ案件は6時間あける）</label>
+    <div class="mut" style="margin-top:4px">「追加で集める」は、リスト作成ツールに今保存してある検索条件で集めて、その案件に入れます。</div>
+    <h2 style="margin-top:14px">追撃メール</h2>
+    <div class="mut">メールを送った会社に、土日祝を除いて決まった営業日後（統合ブックの設定タブ・案件タブで、する／しない・何営業日後かを選べます）に、一括送信ツールの「追撃」モードで送ります。</div>
+    <label class="chk"><input type="checkbox" id="autoFollowup">毎日 <input type="number" id="followupHour" min="0" max="20" value="10" style="width:60px"> 時を過ぎたら、追撃の日を過ぎた分を自動で送る</label>
+    <button id="btn-followup" type="button">追撃を今すぐ送る</button>
+  </div>
+
+  <div class="card">
+    <h2>4つのツール</h2>
+    <div class="tools" id="tools"></div>
+    <div class="mut" style="margin-top:6px">どのツールも、このパソコンの Chrome に入っていて、新しい版（管理ツールの窓口つき）になっている必要があります。OFZA はログインしたタブを開いておきます。</div>
+  </div>
+
+  <div class="card">
+    <h2>記録</h2>
+    <ul id="log"></ul>
+  </div>
+
+  <div class="card">
+    <h2>つなぎ先</h2>
+    <label>統合ブックのウェブアプリURL<input type="text" id="hubUrl" placeholder="https://script.google.com/macros/s/…/exec"></label>
+    <label>合言葉（統合ブックの設定タブ「合言葉（ツール連携）」）<input type="password" id="hubToken" autocomplete="off"></label>
+    <button id="btn-save" type="button">保存して接続を確かめる</button> <span id="save-msg" class="mut"></span>
+  </div>
+</div>
+<script src="core.js"></script>
+<script src="manager.js"></script>
+</body>
+</html>

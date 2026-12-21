@@ -56,6 +56,7 @@ class FakeRange {
     return this;
   }
   setValue(x) { this.sh.put(this.r, this.c, x); return this; }
+  setFormula(f) { this.sh.put(this.r, this.c, f); return this; }
   clearContent() { for (let i = 0; i < this.nr; i++) for (let j = 0; j < this.nc; j++) if (this.sh.cell(this.r + i, this.c + j) != null) this.sh.put(this.r + i, this.c + j, ''); return this; }
   insertCheckboxes() { for (let i = 0; i < this.nr; i++) for (let j = 0; j < this.nc; j++) { const v = this.sh.cell(this.r + i, this.c + j); if (v === '' || v == null) this.sh.put(this.r + i, this.c + j, false); } return this; }
   setNumberFormat() { return this; } setFontWeight() { return this; } setBackground() { return this; } setNote() { return this; }

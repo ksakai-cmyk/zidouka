@@ -160,6 +160,12 @@ function master() {
   return v.slice(1).filter((r) => r[0]).map((r) => Object.fromEntries(h.map((k, i) => [k, r[i]])));
 }
 const byName = (n) => master().find((r) => r['会社名'] === n);
+const fmtJ = (d) => { const j = new Date(d.getTime() + 9 * 3600000); const p = (n) => String(n).padStart(2, '0'); return j.getUTCFullYear() + '/' + p(j.getUTCMonth() + 1) + '/' + p(j.getUTCDate()); };
+const mhead = () => { const m = hub.getSheetByName('マスター'); return m.getRange(1, 1, 1, m.getLastColumn()).getValues()[0]; };
+const mrow = (n) => { const m = hub.getSheetByName('マスター'); const ci = mhead().indexOf('会社名') + 1; for (let r = 2; r <= m.getLastRow(); r++) if (m.cell(r, ci) === n) return r; return 0; };
+const mset = (r, h, v) => hub.getSheetByName('マスター').put(r, mhead().indexOf(h) + 1, v);
+const cfgSet = (k, v) => { const c = hub.getSheetByName('設定'); const keys = c.getRange(1, 1, c.getLastRow(), 1).getValues(); const i = keys.findIndex((r) => r[0] === k); c.put(i + 1, 2, v); };
+const tokenOf = () => { const c = hub.getSheetByName('設定'); return c.getRange(1, 1, c.getLastRow(), 2).getValues().find((r) => r[0] === '合言葉（ツール連携）')[1]; };
 
 test('取込：重複とリストの除外を外して、案件と管理IDを付ける', () => {
   const im = hub.getSheetByName('取込');
@@ -198,9 +204,10 @@ test('ダッシュボードで件数を選んで流す（ストックの古い�
   assert.strictEqual(byName('A社')['状況'], 'OFZA待ち');
   assert.strictEqual(byName('A社')['流し方'], '送付まで');
   assert.strictEqual(dash.cell(6, 2), false, '印は外れる');
-  const t = dash.getRange(9, 1, 3, 12).getValues();
+  const t = dash.getRange(9, 1, 3, 13).getValues();
   assert.strictEqual(t[0][0], '案件');
-  assert.ok(t.some((r) => r[0] === '全ジャンル' && r[11] === 5000), '不足件数＝目標5000−ストック0');
+  assert.strictEqual(t[0][12], '追撃待ち');
+  assert.ok(t.some((r) => r[0] === '全ジャンル' && r[10] === '上限なし' && r[11] === ''), 'ストック目標が空欄なら上限なし');
 });
 
 const ofza = hub.getSheetByName('OFZA確認');
@@ -395,8 +402,15 @@ test('リスト作成ツールからの直接送信（合言葉・重複・不�
   assert.deepStrictEqual([r.ok, r.added, r.skipped], [true, 1, 1]);
   const st = JSON.parse(E.doGet({ parameter: { token, action: 'status' } }).getContent());
   const z = st.ankens.find((a) => a.name === '全ジャンル');
-  assert.strictEqual(z.shortage, 5000 - z.stock);
+  assert.strictEqual(z.target, null, 'ストック目標は空欄＝上限なし');
+  assert.strictEqual(z.shortage, 0);
   assert.ok(z.stock >= 1);
+  const ak = hub.getSheetByName('案件');
+  const ah = ak.getRange(1, 1, 1, ak.getLastColumn()).getValues()[0];
+  ak.put(2, ah.indexOf('ストック目標') + 1, 5000);
+  const z2 = JSON.parse(E.doGet({ parameter: { token, action: 'status' } }).getContent()).ankens.find((a) => a.name === '全ジャンル');
+  assert.strictEqual(z2.shortage, 5000 - z2.stock);
+  ak.put(2, ah.indexOf('ストック目標') + 1, '');
   assert.strictEqual(post({ token, action: 'import', anken: 'ない案件', rows: [{ '会社名': 'X' }] }).ok, false);
 });
 
@@ -406,6 +420,58 @@ test('見出しが違うツールのタブには何も書かない', () => {
   const ctx = { cfg: Object.assign(E.readCfg_(), { 'フォーム送信ブックID': bad.id }), t0: Date.now(), fetches: 0 };
   assert.strictEqual(E.toolFor_(ctx, 'フォーム', ''), null);
   assert.strictEqual(sh.getLastRow(), 1);
+});
+
+test('祝日（振替休日・国民の休日を含む）', () => {
+  const h26 = E.jpHolidays_(2026);
+  ['1/1', '1/12', '2/11', '2/23', '3/20', '4/29', '5/3', '5/4', '5/5', '5/6', '7/20', '8/11', '9/21', '9/22', '9/23', '10/12', '11/3', '11/23'].forEach((k) => assert.ok(h26[k], '2026 ' + k));
+  assert.strictEqual(h26['5/6'], '振替休日');
+  assert.strictEqual(h26['9/22'], '国民の休日');
+  assert.ok(!h26['11/24']);
+  const h27 = E.jpHolidays_(2027);
+  assert.strictEqual(h27['3/22'], '振替休日', '2027 春分 3/21 は日曜');
+});
+
+test('土日祝を除いて4営業日後', () => {
+  const jst = (y, m, d, hh) => new Date(Date.UTC(y, m - 1, d, (hh || 10) - 9));
+  const ymd = fmtJ;
+  assert.strictEqual(ymd(E.addBusinessDays_(jst(2026, 12, 21), 4, {})), '2026/12/25', '月→金');
+  assert.strictEqual(ymd(E.addBusinessDays_(jst(2026, 12, 24), 4, {})), '2026/12/30', '木→翌週水');
+  assert.strictEqual(ymd(E.addBusinessDays_(jst(2026, 12, 24), 4, { '12/29': 1, '12/30': 1, '12/31': 1, '1/1': 1, '1/2': 1 })), '2027/01/05', '年末年始を休みに');
+  assert.strictEqual(ymd(E.addBusinessDays_(jst(2026, 9, 17), 4, {})), '2026/09/28', 'シルバーウィークをまたぐ');
+  assert.strictEqual(ymd(E.addBusinessDays_(jst(2026, 4, 30, 23), 2, {})), '2026/05/07', '夜23時でも東京の日付で数える');
+});
+
+test('メールを送った行に追撃の日を入れる（する／しない・案件ごと）', () => {
+  const find = (sh, id, col) => { for (let r = 1; r <= sh.getLastRow(); r++) if (sh.cell(r, col) === id) return r; return 0; };
+  const tp = mb.getSheetByName('雛形_投入') || mb.insertSheet('雛形_投入');
+  tp.put(1, 1, '項目'); tp.put(2, 1, '追撃の件名（任意）'); tp.put(2, 2, '【再送】①様へのご案内'); tp.put(3, 1, '追撃本文の雛形（任意）'); tp.put(3, 2, '①\n②\n先日のご案内の件です。');
+  const b = byName('B社');
+  const rb = find(ms, b['管理ID'], 19);
+  ms.put(rb, 8, 'B社\n山田様\nはじめまして。');
+  ms.put(rb, 11, new Date(Date.UTC(2026, 11, 21, 1)));
+  const r1 = mrow('B社'); mset(r1, '追撃', ''); mset(r1, '追撃予定日', '');
+  E.run_();
+  const B = byName('B社');
+  assert.strictEqual(B['追撃'], '予定');
+  assert.strictEqual(fmtJ(B['追撃予定日']), '2026/12/25');
+  assert.strictEqual(ms.cell(rb, 14), '=IF(AND(Q' + rb + '<>"済み",TODAY()>=DATE(2026,12,25)),"未返信","")');
+  assert.strictEqual(ms.cell(rb, 15), '【再送】B社様へのご案内');
+  assert.strictEqual(ms.cell(rb, 16), 'B社\n山田様\n先日のご案内の件です。');
+  mset(r1, '追撃予定日', new Date(Date.now() - 86400000)); // 追撃の日を過ぎたことにする
+  const st = JSON.parse(E.doGet({ parameter: { token: tokenOf(), action: 'status' } }).getContent());
+  assert.ok(st.ankens.find((a) => a.name === (B['案件'] || '（案件なし）')).followupDue >= 1, '追撃の日を過ぎた行を数える');
+  ms.put(rb, 17, '済み');
+  E.run_();
+  assert.strictEqual(byName('B社')['追撃'], '済み');
+  // しない
+  cfgSet('メールの追撃', 'しない');
+  mset(r1, '追撃', '');
+  ms.put(rb, 17, '');
+  E.run_();
+  assert.strictEqual(byName('B社')['追撃'], 'しない');
+  assert.strictEqual(ms.cell(rb, 14), '');
+  cfgSet('メールの追撃', 'する');
 });
 
 console.log(`\n${pass} 件 OK / ${fail} 件 NG`);

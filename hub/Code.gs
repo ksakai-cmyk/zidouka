@@ -14,14 +14,14 @@
  *  - 「送付を止める」を「はい」にすると、配る処理だけをすぐ止める（結果の回収は続ける）
  *  - 1日の配布上限、1回の処理件数、1回の実行時間（4分半）で打ち切り、続きは次の回にする
  */
-var HUB_VERSION = '1.1.0';
+var HUB_VERSION = '1.2.0';
 
 var SH = { dash: 'ダッシュボード', master: 'マスター', imp: '取込', ofza: 'OFZA確認', anken: '案件', cfg: '設定', log: '実行ログ' };
 
 // マスターの見出し（並びは初期設定で作るもの。処理は見出しの名前で列を探すので、列を足しても動く）
 var MASTER_HEADERS = ['管理ID', '取込日', '案件', '会社名', '法人名', '種類', '電話番号', 'HP', 'メールアドレス', '問い合わせURL', '問い合わせの種類',
   'Instagram', '所在地', 'リスト判定', '営業お断り', 'OFZA確認', 'OFZA照合メモ', 'OFZA確認日時', 'OFZA記載完了',
-  '手動指定', '状況', '流し方', '送る手段', '理由・メモ', 'フォーム', 'フォーム日時', 'メール', 'メール日時', 'DM', 'DM日時', '最終更新'];
+  '手動指定', '状況', '流し方', '送る手段', '理由・メモ', 'フォーム', 'フォーム日時', 'メール', 'メール日時', 'DM', 'DM日時', '最終更新', '追撃予定日', '追撃'];
 
 // 手段 → マスターの列
 var CH = {
@@ -36,11 +36,14 @@ var CFG_DEFAULTS = [
   ['送り方', '送れなかった時だけ次へ', '「送れなかった時だけ次へ」（前の手段が届いたら終わり）か「すべての手段を順に」'],
   ['手段の順番', 'フォーム,メール,DM', 'カンマ区切り。使わない手段は消します'],
   ['次の手段までの日数', 0, '前の手段の結果が出てから、次の手段を配るまでに空ける日数'],
-  ['1日の配布上限（フォーム）', 500, '0 にすると配りません'],
-  ['1日の配布上限（メール）', 1500, 'Google Workspace の上限（1日約2000通）より低くしてください'],
-  ['1日の配布上限（DM）', 20, 'Instagram は自動 DM を規約で禁止しています。フォーム送信ツールの「入力のみ」で使ってください'],
+  ['1日の配布上限（フォーム）', 1000, '0 にすると配りません'],
+  ['1日の配布上限（メール）', 1800, 'Google Workspace の上限（1日約2000通）より低くしてください'],
+  ['1日の配布上限（DM）', 50, 'Instagram は自動 DM を規約で禁止しています。フォーム送信ツールの「入力のみ」で使ってください'],
   ['1回の処理件数', 200, '1回の実行（10分ごと）で振り分け・配布する最大の行数'],
-  ['ストック目標', 5000, '案件ごとに貯めておきたい件数（案件タブの「ストック目標」が空のとき）。ダッシュボードに不足件数を出します'],
+  ['メールの追撃', 'する', '「する」か「しない」。メールを送った会社に、返信がなければ追撃メールを送ります（案件タブで案件ごとに変えられます）'],
+  ['追撃までの営業日', 4, '送信日から、土日祝を除いて何営業日後に追撃するか（案件タブで案件ごとに変えられます）'],
+  ['追撃で休みにする日', '', '土日祝のほかに休みにする日。例：12/29,12/30,12/31,1/2,1/3（月/日 か 年/月/日、カンマ区切り）'],
+  ['ストック目標', '', '案件ごとに貯めておきたい件数（案件タブの「ストック目標」が空のとき）。空欄なら上限なし（不足件数は出さず、自動の補充もしません）'],
   ['OFZA確認の有効日数', 3, '照合からこの日数を過ぎた行は、配る前に OFZA で確認し直します'],
   ['営業お断りの文面を確認する', 'はい', '「はい」なら HP・問い合わせページを読み、電話だけのお断りか、メール等もお断りかを分けます'],
   ['HPからInstagramを探す', 'はい', 'Instagram が空の行は、HP のリンクから探します'],
@@ -56,7 +59,7 @@ var CFG_DEFAULTS = [
 ];
 
 // 案件タブ：案件ごとのアプローチ方法と送り先。空欄の項目は設定タブの値を使う
-var ANKEN_HEADERS = ['案件名', '手段の順番', '送り方', 'フォーム送信タブ', 'DM送信タブ', 'メール送信シート', 'ストック目標', '備考'];
+var ANKEN_HEADERS = ['案件名', '手段の順番', '送り方', 'フォーム送信タブ', 'DM送信タブ', 'メール送信シート', 'ストック目標', 'メールの追撃', '追撃までの営業日', '備考'];
 
 // OFZA 照合ツールの固定モードが読む列（GAS が書ける列は BM・AF・C・D・AH に決まっているので、この並びに合わせる）
 var OFZA = { headerRow: 1, dataRow: 2, target: 'B', phone: 'C', status: 'D', company: 'H', url: 'I', af: 'AF', at: 'AH', caseId: 'AK', bm: 'BM', done: 'CA' };
@@ -67,7 +70,7 @@ var OFZA_NG = ['成約済みNG', '商談済みNG', '画面誘導NG', '送付1月
 // フォーム送信ツールの列（1行目が見出し・2行目からデータ）
 var FORM = { company: 1, url: 2, phone: 3, ready: 6, status: 7, sentAt: 8, reason: 9, target: 12, hubId: 13 };
 // 一括送信ツールの列（2行目が見出し・3行目からデータ）
-var MAIL = { headerRow: 2, dataRow: 3, name: 1, phone: 2, url: 3, email: 4, form: 5, body: 8, approve: 9, done: 10, sentAt: 11, error: 12, hubId: 19 };
+var MAIL = { headerRow: 2, dataRow: 3, name: 1, phone: 2, url: 3, email: 4, form: 5, subject: 7, body: 8, approve: 9, done: 10, sentAt: 11, error: 12, state: 14, fuSubject: 15, fuBody: 16, fuDone: 17, hubId: 19 };
 var HUB_ID_HEADER = '管理ID（統合ブック）';
 
 // 結果の分け方
@@ -126,7 +129,7 @@ function setupHub() {
       .requireValueInList(['除外', 'フォーム', 'メール', 'DM', 'フォーム,メール', 'フォーム,DM', 'メール,DM', 'フォーム,メール,DM'], true).setAllowInvalid(true).build());
     m.getRange(1, hm['手動指定']).setNote('入れると自動の振り分けより優先します。「除外」か、送る手段（カンマ区切り）');
     m.getRange(1, hm['状況']).setNote('OFZA待ち／送付中／完了／除外／要確認／対象外（送れる手段なし）');
-    ['フォーム日時', 'メール日時', 'DM日時', '最終更新', 'OFZA確認日時'].forEach(function (h) { m.getRange(2, hm[h], rows, 1).setNumberFormat('yyyy/mm/dd hh:mm'); });
+    ['フォーム日時', 'メール日時', 'DM日時', '最終更新', 'OFZA確認日時', '追撃予定日'].forEach(function (h) { m.getRange(2, hm[h], rows, 1).setNumberFormat('yyyy/mm/dd hh:mm'); });
     m.getRange(2, hm['電話番号'], rows, 1).setNumberFormat('@');
     m.getRange(2, hm['OFZA記載完了'], rows, 1).insertCheckboxes();
   }
@@ -141,7 +144,7 @@ function setupHub() {
   var ak = sheet_(ss, SH.anken);
   if (!String(ak.getRange(1, 1).getValue()).trim()) {
     ak.getRange(1, 1, 1, ANKEN_HEADERS.length).setValues([ANKEN_HEADERS]).setFontWeight('bold').setBackground('#e8eaed');
-    ak.getRange(2, 1, 1, ANKEN_HEADERS.length).setValues([['全ジャンル', 'フォーム,メール,DM', '', '送信リスト', '送信リスト', '全ジャンル', 5000, '例：手段の順番を「メール」だけにすると、メールだけで送ります']]);
+    ak.getRange(2, 1, 1, ANKEN_HEADERS.length).setValues([['全ジャンル', 'フォーム,メール,DM', '', '送信リスト', '送信リスト', '全ジャンル', '', '', '', '例：手段の順番を「メール」だけにすると、メールだけで送ります']]);
     ak.getRange(1, 2).setNote('この案件で使う手段と順番。フォーム・メール・DM をカンマ区切りで（例：メール／フォーム,メール）');
     ak.getRange(1, 3).setNote('空なら設定タブの「送り方」。「送れなかった時だけ次へ」か「すべての手段を順に」');
     ak.setFrozenRows(1);
@@ -340,7 +343,7 @@ function normalizeMaster_(mt) {
 }
 
 var DASH = { anken: 'B3', count: 'B4', mode: 'B5', go: 'B6', last: 'B7', updated: 'B2', tableRow: 9 };
-var DASH_COLS = ['案件', 'ストック', 'OFZA待ち', '送付中', '準備済み', '完了', '除外', '要確認', '対象外', '重複', '目標', '不足件数'];
+var DASH_COLS = ['案件', 'ストック', 'OFZA待ち', '送付中', '準備済み', '完了', '除外', '要確認', '対象外', '重複', '目標', '不足件数', '追撃待ち'];
 var DASH_COUNT_KEYS = DASH_COLS.slice(1, 10);
 
 function setupDash_(ss) {
@@ -459,13 +462,15 @@ function countsByAnken_(mt, ctx) {
     var st = r.get('状況');
     var k = /^要確認/.test(st) ? '要確認' : /^対象外/.test(st) ? '対象外' : st;
     if (by[an][k] != null) by[an][k]++;
+    var fd = r.get('追撃予定日');
+    if (r.get('追撃') === '予定' && fd && toDate_(fd) && toDate_(fd).getTime() <= endOfToday_()) by[an]._fuDue = (by[an]._fuDue || 0) + 1;
     if (st === '送付中' && r.get('流し方') === '準備まで' && Object.keys(CH).some(function (c) { return String(r.get(CH[c].cell)) === HOLD + '（本文あり）'; })) by[an]['準備済み']++;
   });
-  var defTarget = num_(ctx.cfg['ストック目標'], 5000);
+  var defTarget = num_(ctx.cfg['ストック目標'], null); // 空欄＝上限なし
   return Object.keys(by).map(function (an) {
     var t = ankens[an] && String(ankens[an].target || '').trim() !== '' ? num_(ankens[an].target, defTarget) : defTarget;
     var o = by[an];
-    return { name: an, counts: o, target: t, shortage: Math.max(0, t - o['ストック']) };
+    return { name: an, counts: o, target: t, shortage: t == null ? 0 : Math.max(0, t - o['ストック']), followupDue: o._fuDue || 0 };
   });
 }
 
@@ -473,7 +478,7 @@ function updateDash_(mt, ctx) {
   var d = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SH.dash);
   if (!d) return;
   var list = countsByAnken_(mt, ctx);
-  var rows = list.map(function (x) { return [x.name].concat(DASH_COUNT_KEYS.map(function (k) { return x.counts[k]; })).concat([x.target, x.shortage]); });
+  var rows = list.map(function (x) { return [x.name].concat(DASH_COUNT_KEYS.map(function (k) { return x.counts[k]; })).concat([x.target == null ? '上限なし' : x.target, x.target == null ? '' : x.shortage, x.followupDue]); });
   var old = Math.max(d.getLastRow() - DASH.tableRow, 0);
   if (old) d.getRange(DASH.tableRow + 1, 1, old, DASH_COLS.length).clearContent();
   if (rows.length) d.getRange(DASH.tableRow + 1, 1, rows.length, DASH_COLS.length).setValues(rows);
@@ -526,13 +531,29 @@ function api_(p) {
   var cfg = readCfg_();
   var token = String(cfg['合言葉（ツール連携）'] || '').trim();
   if (!token || String(p.token || '') !== token) return { ok: false, error: '合言葉が違います（統合ブックの設定タブ「合言葉（ツール連携）」を入れてください）' };
+  if (p.action === 'run') return { ok: true, result: run_() }; // 10分を待たずに1回まわす（run_ が自分でロックを取る）
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(60000)) return { ok: false, error: '統合ブックが処理中です。少し待ってもう一度送ってください' };
   try {
     if (p.action === 'status') {
       var mt = masterTable_();
       var ctx = { cfg: cfg };
-      return { ok: true, version: HUB_VERSION, ankens: countsByAnken_(mt, ctx).map(function (x) { return { name: x.name, stock: x.counts['ストック'], prepared: x.counts['準備済み'], sending: x.counts['送付中'], target: x.target, shortage: x.shortage }; }) };
+      return { ok: true, version: HUB_VERSION, modes: MODES, sheets: sheetsFor_(ctx, 'すべて'), stopped: yes_(cfg['送付を止める（一括停止）']), ankens: countsByAnken_(mt, ctx).map(function (x) { return { name: x.name, stock: x.counts['ストック'], prepared: x.counts['準備済み'], waiting: x.counts['OFZA待ち'], sending: x.counts['送付中'], done: x.counts['完了'], target: x.target, shortage: x.shortage, followupDue: x.followupDue, sheets: sheetsFor_(ctx, x.name === '（案件なし）' ? '' : x.name) }; }) };
+    }
+    // 管理ツールから：案件・件数・流し方を指定して流す（ダッシュボードの「実行する」と同じ）
+    if (p.action === 'release') {
+      var mode = MODES.indexOf(String(p.mode || '')) >= 0 ? String(p.mode) : MODES[0];
+      var n = Math.floor(num_(p.count, 0));
+      var anken = String(p.anken || '').trim() || 'すべて';
+      var mt3 = masterTable_();
+      var ctx3 = { cfg: cfg, t0: Date.now(), fetches: 0, full: true };
+      var text = mode === MODES[2] ? releasePrepared_(mt3, ctx3, anken, n) : releaseStock_(mt3, anken, n, mode === MODES[1] ? '準備まで' : '送付まで');
+      mt3.flush();
+      updateDash_(mt3, ctx3);
+      var d = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SH.dash);
+      if (d) d.getRange(DASH.last).setValue(fmt_(new Date()) + '　' + text + '（管理ツールから）');
+      log_('実行', text + '（管理ツールから）');
+      return { ok: true, result: text, sheets: sheetsFor_(ctx3, anken) };
     }
     if (p.action === 'import') {
       var rows = Array.isArray(p.rows) ? p.rows : [];
@@ -556,6 +577,18 @@ function api_(p) {
     log_('エラー', 'ツール連携：' + (err && err.stack || err));
     return { ok: false, error: String(err && err.message || err) };
   } finally { lock.releaseLock(); }
+}
+// 案件の送り先（管理ツールが、各ツールでどのタブ・シートを動かすか決めるのに使う）
+function sheetsFor_(ctx, anken) {
+  var names = !anken || anken === 'すべて' ? [''].concat(Object.keys(ankens_(ctx))) : [anken];
+  var out = { form: [], dm: [], mail: [] };
+  names.forEach(function (an) {
+    var a = ankenOf_(ctx, an);
+    if (a.formTab && out.form.indexOf(a.formTab) < 0) out.form.push(a.formTab);
+    if (a.dmTab && out.dm.indexOf(a.dmTab) < 0) out.dm.push(a.dmTab);
+    if (a.mailTab && out.mail.indexOf(a.mailTab) < 0) out.mail.push(a.mailTab);
+  });
+  return out;
 }
 function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 
@@ -844,7 +877,7 @@ function collectResults_(mt, ctx) {
       var t = toolFor_(ctx, k, an);
       if (!t || seen[t.key]) return;
       seen[t.key] = 1;
-      n += t.collect(byId);
+      n += t.collect(byId, ctx);
     });
   });
   return n ? '結果 ' + n + '件' : '';
@@ -863,7 +896,7 @@ function readAnken_() {
   for (var i = 1; i < v.length; i++) {
     var name = g(v[i], '案件名');
     if (!name) continue;
-    out[name] = { order: g(v[i], '手段の順番'), mode: g(v[i], '送り方'), formTab: g(v[i], 'フォーム送信タブ'), dmTab: g(v[i], 'DM送信タブ'), mailTab: g(v[i], 'メール送信シート'), target: g(v[i], 'ストック目標') };
+    out[name] = { order: g(v[i], '手段の順番'), mode: g(v[i], '送り方'), formTab: g(v[i], 'フォーム送信タブ'), dmTab: g(v[i], 'DM送信タブ'), mailTab: g(v[i], 'メール送信シート'), target: g(v[i], 'ストック目標'), followup: g(v[i], 'メールの追撃'), followupDays: g(v[i], '追撃までの営業日') };
   }
   return out;
 }
@@ -878,7 +911,9 @@ function ankenOf_(ctx, name) {
     mode: a.mode || String(c['送り方'] || ''),
     formTab: formTab,
     dmTab: a.dmTab || (a.formTab ? a.formTab : String(c['DM送信タブ'] || formTab).trim()),
-    mailTab: a.mailTab || String(c['メール送信シート'] || '').trim()
+    mailTab: a.mailTab || String(c['メール送信シート'] || '').trim(),
+    followup: yes_(a.followup || c['メールの追撃']),
+    followupDays: num_(a.followupDays !== '' && a.followupDays != null ? a.followupDays : c['追撃までの営業日'], 4)
   };
 }
 // 手段と案件から、送り先のツールのタブを開く（同じタブは1回だけ開く）
@@ -1013,16 +1048,19 @@ function mailTool_(bookId, tab) {
       // 送付まで流す行は I「承認」を入れる。本文作成まで（送付は待つ）の行は空のまま
       // （一括送信ツールで「I列が承認の行だけ送る」をオンにしておくこと）
       sh.getRange(start, MAIL.approve, rows.length, 1).setValues(rows.map(function (r) { return [r.get('流し方') === '準備まで' ? '' : '承認']; }));
+      // N列「状況」の「送信の2日後に未返信」の式は消す（追撃の日は統合ブックが営業日で決める）
+      sh.getRange(start, MAIL.state, rows.length, 1).clearContent();
       return rows.length;
     },
-    collect: function (byId) {
+    collect: function (byId, ctx) {
       var last = lastDataRow_(sh, [MAIL.name, MAIL.email, MAIL.hubId], MAIL.dataRow);
       if (last < MAIL.dataRow) return 0;
       var v = sh.getRange(MAIL.dataRow, 1, last - MAIL.dataRow + 1, MAIL.hubId).getValues();
       var n = 0;
-      v.forEach(function (x) {
+      v.forEach(function (x, i) {
         var r = byId[String(x[MAIL.hubId - 1] || '').trim()];
         if (!r) return;
+        if (ctx && followup_(sh, bookId, MAIL.dataRow + i, x, r, ctx)) n++;
         var done = String(x[MAIL.done - 1] || '').trim() === '済み';
         var err = String(x[MAIL.error - 1] || '').trim();
         var held = !done && !err && String(x[MAIL.approve - 1] || '').trim() !== '承認';
@@ -1058,6 +1096,144 @@ function mailTool_(bookId, tab) {
   };
 }
 
+/* ================================================================ メールの追撃 */
+
+// メールを送った行に、追撃の日（土日祝を除いて◯営業日後）を決めて、一括送信ツールのシートに残す。
+// 一括送信ツールの「追撃」モードは N列「未返信」・O/P列（追撃の件名・本文）がある・Q列が空の行を送る。
+// N列には「追撃の日になったら未返信」になる式を入れる（返信が来た行は N列を手で「返信あり」などに書き換えれば送りません）
+function followup_(sh, bookId, row, x, r, ctx) {
+  var cur = String(r.get('追撃') || '');
+  if (String(x[MAIL.fuDone - 1] || '').trim() === '済み') {
+    if (cur === '済み') return false;
+    r.set('追撃', '済み'); r.set('最終更新', new Date());
+    return true;
+  }
+  var at = toDate_(x[MAIL.sentAt - 1]);
+  if (cur || String(x[MAIL.done - 1] || '').trim() !== '済み' || !at) return false;
+  var a = ankenOf_(ctx, r.get('案件'));
+  if (!a.followup) {
+    sh.getRange(row, MAIL.state).clearContent();
+    r.set('追撃', 'しない'); r.set('最終更新', new Date());
+    return true;
+  }
+  var due = addBusinessDays_(at, a.followupDays, extraHolidays_(ctx));
+  var ymd = ymdTokyo_(due);
+  sh.getRange(row, MAIL.state).setFormula('=IF(AND(Q' + row + '<>"済み",TODAY()>=DATE(' + ymd.y + ',' + ymd.m + ',' + ymd.d + ')),"未返信","")');
+  var st = '予定';
+  var subj = String(x[MAIL.fuSubject - 1] || '').trim(), body = String(x[MAIL.fuBody - 1] || '').trim();
+  if (!subj || !body) {
+    var tpl = fuTemplate_(ctx, bookId);
+    var fill = function (t) {
+      return String(t || '').replace(/①/g, String(x[MAIL.name - 1] || '').trim()).replace(/②/g, addressee_(x[MAIL.body - 1]));
+    };
+    if (!subj) subj = tpl.subject ? fill(tpl.subject) : (String(x[MAIL.subject - 1] || '').trim() ? 'Re: ' + String(x[MAIL.subject - 1]).trim() : '');
+    if (!body && tpl.body) body = fill(tpl.body);
+    if (!body || /[③④]/.test(subj + body)) st = '要確認（追撃文を入れてください）';
+    else sh.getRange(row, MAIL.fuSubject, 1, 2).setValues([[subj, body]]);
+  }
+  r.set('追撃予定日', due); r.set('追撃', st); r.set('最終更新', new Date());
+  return true;
+}
+
+// 一括送信ツールの「雛形_投入」から追撃の件名・本文の雛形を読む
+function fuTemplate_(ctx, bookId) {
+  ctx.fuTpl = ctx.fuTpl || {};
+  if (ctx.fuTpl[bookId]) return ctx.fuTpl[bookId];
+  var out = { subject: '', body: '' };
+  try {
+    var t = SpreadsheetApp.openById(bookId).getSheetByName('雛形_投入');
+    if (t && t.getLastRow() >= 1) t.getRange(1, 1, t.getLastRow(), 2).getValues().forEach(function (v) {
+      var k = String(v[0] || '').trim();
+      if (/^追撃の件名/.test(k)) out.subject = String(v[1] || '').trim();
+      if (/^追撃本文の雛形/.test(k)) out.body = String(v[1] || '').trim();
+    });
+  } catch (e) { /* 読めなければ雛形なし */ }
+  return (ctx.fuTpl[bookId] = out);
+}
+
+// 初回の本文の頭から宛名（「◯◯様」の行）を拾う。無ければ「ご担当者 様」
+function addressee_(body) {
+  var lines = String(body || '').split(/\r?\n/).slice(0, 6).map(function (l) { return l.trim(); });
+  for (var i = 0; i < lines.length; i++) if (/様$/.test(lines[i]) && lines[i].length <= 20) return lines[i];
+  return 'ご担当者 様';
+}
+
+// 土日祝（と設定の休み）を除いて n 営業日後の日（東京の 0時）
+function addBusinessDays_(date, n, extra) {
+  var t = ymdTokyo_(date);
+  var d = new Date(Date.UTC(t.y, t.m - 1, t.d));
+  var hol = {};
+  var count = 0;
+  while (count < n) {
+    d = new Date(d.getTime() + 86400000);
+    var y = d.getUTCFullYear();
+    if (!hol[y]) hol[y] = jpHolidays_(y);
+    var key = (d.getUTCMonth() + 1) + '/' + d.getUTCDate();
+    var w = d.getUTCDay();
+    if (w === 0 || w === 6 || hol[y][key] || (extra && (extra[key] || extra[y + '/' + key]))) continue;
+    count++;
+  }
+  return new Date(d.getTime() - 9 * 3600000);
+}
+
+// 日本の祝日（振替休日・国民の休日を含む。1980〜2099年）。{ '月/日': 名前 }
+function jpHolidays_(y) {
+  var h = {};
+  var put = function (m, d, name) { h[m + '/' + d] = name; };
+  var nthMonday = function (m, n) { var first = new Date(Date.UTC(y, m - 1, 1)).getUTCDay(); return 1 + ((8 - first) % 7) + (n - 1) * 7; };
+  var base = Math.floor((y - 1980) / 4);
+  put(1, 1, '元日'); put(1, nthMonday(1, 2), '成人の日'); put(2, 11, '建国記念の日'); put(2, 23, '天皇誕生日');
+  put(3, Math.floor(20.8431 + 0.242194 * (y - 1980) - base), '春分の日');
+  put(4, 29, '昭和の日'); put(5, 3, '憲法記念日'); put(5, 4, 'みどりの日'); put(5, 5, 'こどもの日');
+  put(7, nthMonday(7, 3), '海の日'); put(8, 11, '山の日'); put(9, nthMonday(9, 3), '敬老の日');
+  put(9, Math.floor(23.2488 + 0.242194 * (y - 1980) - base), '秋分の日');
+  put(10, nthMonday(10, 2), 'スポーツの日'); put(11, 3, '文化の日'); put(11, 23, '勤労感謝の日');
+  var day = function (k) { var p = k.split('/'); return new Date(Date.UTC(y, +p[0] - 1, +p[1])); };
+  var keyOf = function (d) { return (d.getUTCMonth() + 1) + '/' + d.getUTCDate(); };
+  // 国民の休日（祝日に挟まれた平日）
+  Object.keys(h).forEach(function (k) {
+    var mid = new Date(day(k).getTime() + 86400000), next = new Date(mid.getTime() + 86400000);
+    if (h[keyOf(next)] && !h[keyOf(mid)] && mid.getUTCDay() !== 0 && mid.getUTCFullYear() === y) h[keyOf(mid)] = '国民の休日';
+  });
+  // 振替休日（日曜の祝日の次の、祝日でない日）
+  Object.keys(h).filter(function (k) { return day(k).getUTCDay() === 0 && h[k] !== '振替休日'; }).forEach(function (k) {
+    var d = new Date(day(k).getTime() + 86400000);
+    while (h[keyOf(d)]) d = new Date(d.getTime() + 86400000);
+    if (d.getUTCFullYear() === y) h[keyOf(d)] = '振替休日';
+  });
+  return h;
+}
+
+function extraHolidays_(ctx) {
+  if (ctx.extraHol) return ctx.extraHol;
+  var o = {};
+  String(ctx.cfg['追撃で休みにする日'] || '').split(/[,、\s]+/).forEach(function (s) {
+    var m = s.trim().replace(/-/g, '/').match(/^(?:(\d{4})\/)?(\d{1,2})\/(\d{1,2})$/);
+    if (m) o[(m[1] ? m[1] + '/' : '') + (+m[2]) + '/' + (+m[3])] = 1;
+  });
+  return (ctx.extraHol = o);
+}
+
+function ymdTokyo_(d) {
+  var p = Utilities.formatDate(d, 'Asia/Tokyo', 'yyyy-MM-dd').split('-');
+  return { y: +p[0], m: +p[1], d: +p[2] };
+}
+function toDate_(v) {
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
+  var s = String(v || '').trim();
+  if (!s) return null;
+  var d = new Date(s.replace(/-/g, '/'));
+  return isNaN(d.getTime()) ? null : d;
+}
+function endOfToday_() {
+  var t = ymdTokyo_(new Date());
+  return Date.UTC(t.y, t.m - 1, t.d + 1) - 9 * 3600000 - 1;
+}
+function lastHeaderCol_(head) {
+  for (var i = head.length - 1; i >= 0; i--) if (String(head[i] || '').trim()) return i + 1;
+  return 0;
+}
+
 /* ================================================================ マスターの読み書き */
 
 function masterTable_() {
@@ -1066,7 +1242,18 @@ function masterTable_() {
   var lastCol = Math.max(sh.getLastColumn(), MASTER_HEADERS.length);
   var head = sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(function (h) { return String(h).trim(); });
   var missing = MASTER_HEADERS.filter(function (h) { return head.indexOf(h) < 0; });
+  // 版が上がって増えた列（追撃予定日・追撃など）は右端に足す。それ以外が無いときは止める
+  var added = ['追撃予定日', '追撃'];
+  var addable = missing.filter(function (h) { return added.indexOf(h) >= 0; });
+  missing = missing.filter(function (h) { return added.indexOf(h) < 0; });
   if (missing.length) throw new Error('マスターの見出しが足りません：' + missing.join('、') + '（見出しの名前を変えないでください）');
+  if (addable.length) {
+    var at0 = lastHeaderCol_(head) + 1;
+    if (sh.getMaxColumns() < at0 + addable.length - 1) sh.insertColumnsAfter(sh.getMaxColumns(), at0 + addable.length - 1 - sh.getMaxColumns());
+    sh.getRange(1, at0, 1, addable.length).setValues([addable]).setFontWeight('bold').setBackground('#e8eaed');
+    addable.forEach(function (h, i) { head[at0 - 1 + i] = h; });
+    lastCol = Math.max(lastCol, at0 + addable.length - 1);
+  }
   var hm = {};
   head.forEach(function (h, i) { if (h && hm[h] == null) hm[h] = i; });
   var last = lastDataRow_(sh, [hm['管理ID'] + 1, hm['会社名'] + 1], 2);

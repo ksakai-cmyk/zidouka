@@ -110,3 +110,37 @@ startupOnce();
 
 // 検証用（テストから呼ぶ）
 self.__ofzaBg = {pollOnce, schedule, ensureOffscreen};
+
+// ------------------------------------------------------------------ 管理ツール（営業オート管理）からの指示（v1.5.34）
+// 管理ツールの拡張機能 ID だけを受け付ける。「今すぐ自動処理を実行」と同じ処理を、残りがなくなるまで続ける
+const MANAGER_ID = 'efegmjjnimbfnklhkeobcjgjnnhdngje';
+let mgrLoop = null;
+async function managerRunUntilEmpty(maxRounds) {
+  const out = {rounds: 0, processed: 0, last: null};
+  for (let i = 0; i < maxRounds; i++) {
+    const r = await pollOnce('manual');
+    out.rounds++; out.last = r;
+    if (!r || r.state === 'skipped' || r.state === 'off' || r.state === 'locked' || r.state === 'error' || r.state === 'offline') break;
+    out.processed += r.processed || 0;
+    if (!(r.deferred > 0) || !(r.processed > 0)) break;   // 残りがない、または進まない（保留だけ）なら終わり
+  }
+  return out;
+}
+chrome.runtime.onMessageExternal.addListener((m, sender, reply) => {
+  if (!sender || sender.id !== MANAGER_ID || !m) return;
+  (async () => {
+    if (m.cmd === 'status') {
+      const s = await loadSettings();
+      return {ok: true, tool: 'ofza', version: chrome.runtime.getManifest().version, fixedMode: !!s.fixed_mode, poll: !!s.poll_enabled, sheet: s.fixed_sheet,
+        loggedIn: await authLoggedIn(), running: !!(await store.get('fixed_running')) || !!mgrLoop, status: (await store.get('fixed_status')) || null};
+    }
+    if (m.cmd === 'runNow') {
+      if (mgrLoop) return {ok: true, already: true};
+      const rounds = Math.max(1, Math.min(200, Number(m.maxRounds) || 100));
+      mgrLoop = managerRunUntilEmpty(rounds).finally(() => { mgrLoop = null; });
+      return {ok: true, started: true};
+    }
+    return {ok: false, error: '知らない指示です：' + m.cmd};
+  })().then(reply, e => reply({ok: false, error: String(e && e.message || e)}));
+  return true;
+});
