@@ -103,7 +103,7 @@ function makeGlobals(opts) {
     }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock: () => {}, releaseLock: () => {} }) },
     ContentService: { createTextOutput: (t) => ({ text: t, setMimeType() { return this; }, getContent() { return t; } }), MimeType: { JSON: 'json' } },
-    Utilities: { getUuid: () => 'aaaaaaaa-bbbb-cccc-dddd-' + Math.random().toString(16).slice(2, 14), formatDate: (d, tz, f) => { const j = new Date(d.getTime() + 9 * 3600000); const p = (n) => String(n).padStart(2, '0'); return f.replace('yyyy', j.getUTCFullYear()).replace('MM', p(j.getUTCMonth() + 1)).replace('dd', p(j.getUTCDate())).replace('HH', p(j.getUTCHours())).replace('mm', p(j.getUTCMinutes())); } },
+    Utilities: { DigestAlgorithm: { MD5: 'md5' }, computeDigest: (a, t) => Array.from(require('crypto').createHash('md5').update(String(t)).digest()), base64Encode: (b) => Buffer.from(b.map((x) => x & 255)).toString('base64'), getUuid: () => 'aaaaaaaa-bbbb-cccc-dddd-' + Math.random().toString(16).slice(2, 14), formatDate: (d, tz, f) => { const j = new Date(d.getTime() + 9 * 3600000); const p = (n) => String(n).padStart(2, '0'); return f.replace('yyyy', j.getUTCFullYear()).replace('MM', p(j.getUTCMonth() + 1)).replace('dd', p(j.getUTCDate())).replace('HH', p(j.getUTCHours())).replace('mm', p(j.getUTCMinutes())); } },
     UrlFetchApp: { fetch: (url) => {
       const body = (opts && opts.pages && opts.pages[url]);
       g.__fetched.push(url);

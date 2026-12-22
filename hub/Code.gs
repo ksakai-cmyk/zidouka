@@ -14,7 +14,7 @@
  *  - 「送付を止める」を「はい」にすると、配る処理だけをすぐ止める（結果の回収は続ける）
  *  - 1日の配布上限、1回の処理件数、1回の実行時間（4分半）で打ち切り、続きは次の回にする
  */
-var HUB_VERSION = '1.13.0';
+var HUB_VERSION = '1.14.0';
 
 var SH = { tpl: '雛形', listTpl: 'リストの雛形', dash: 'ダッシュボード', master: 'マスター', imp: '取込', dup: '重複・除外', ofza: 'OFZA確認', anken: '案件', cfg: '設定', log: '実行ログ', exist: '既存送付の索引' };
 // リストのタブ：名前が「リスト：」で始まるタブに、リストを見出しごと貼る（例：リスト：美容 / リスト：飲食）
@@ -521,6 +521,7 @@ function run_() {
     if (!late_(ctx)) labelTools_(mt, ctx);
     updateDash_(mt, ctx);
     try { updateCases_(mt, ctx); } catch (e) { log_('エラー', '案件管理タブ：' + e); }
+    try { updateTargets_(mt, ctx); } catch (e) { log_('エラー', '営業対象タブ：' + e); }
     if ((ctx.more || late_(ctx)) && scheduleContinue_()) out.push('続きを1分後に動かします');
     var msg = out.filter(Boolean).join(' ／ ') || '変化なし';
     setCfg_('最終実行', fmt_(new Date()) + '　' + msg);
@@ -2985,4 +2986,46 @@ function navCols_(cfg) {
   var v = sh.getDataRange().getDisplayValues(), map = [];
   v.forEach(function (r) { var a = String(r[0] || '').trim(), b = String(r[1] || '').trim(); if (/^[a-z_0-9]+$/.test(a) && b) map.push([a, b]); });
   return { ok: true, map: map };
+}
+
+// 営業対象タブ（v1.14）：追加したリストごとに「営業対象：リスト名」を1枚。一次確認で「対応できる」になった会社と、
+// そこから流してまだ送っていない会社を並べる。状態の正本はマスターだけ。ここはマスターから作り直す一覧なので、手で直すのはマスターで
+var TARGET_PREFIX = '営業対象：';
+var TARGET_COLS = ['管理ID', '案件', '会社名', '電話番号', 'HP', 'メールアドレス', '問い合わせURL', '一次確認日時', '一次確認メモ', '状況', '段階', '送る手段', '最後の送付日', '次の回'];
+function updateTargets_(mt, ctx) {
+  if (!FIRST_ON) return '';
+  var by = {};
+  mt.rows.forEach(function (r) {
+    if (!r.get('管理ID')) return;
+    var st = r.get('状況');
+    // 送った会社は外す（送付から1か月で新しい行が未対応に戻り、一次確認を通ればまた入る）
+    var flowing = (st === 'OFZA待ち' || st === '送付中') && ['送付済み', '追撃候補', '追撃対象', '追撃済み'].indexOf(stage_(r)) < 0;
+    if (!(st === '未対応' && r.get('一次確認') === '対応できる') && !(flowing && r.get('一次確認'))) return;
+    var l = r.get('リスト') || '取込タブ';
+    var last = '';
+    Object.keys(CH).forEach(function (c) { if (r.get(CH[c].cell) === '送信済み') { var t = toDate_(r.get(CH[c].at)); if (t) { var x = fmtDate_(t); if (x > last) last = x; } } });
+    var d1 = r.get('一次確認日時');
+    (by[l] = by[l] || []).push([r.get('管理ID'), r.get('案件'), r.get('会社名'), r.get('電話番号'), r.get('HP'), r.get('メールアドレス'), r.get('問い合わせURL'),
+      d1 instanceof Date ? Utilities.formatDate(d1, 'Asia/Tokyo', 'yyyy/MM/dd HH:mm') : String(d1 || ''), String(r.get('一次確認メモ') || '').slice(0, 200), st, r.get('段階'), r.get('送る手段'), last,
+      r.get('次の回') instanceof Date ? fmtDate_(r.get('次の回')) : String(r.get('次の回') || '')]);
+  });
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), p = PropertiesService.getScriptProperties(), n = 0;
+  var sig = {}; try { sig = JSON.parse(p.getProperty('targetSig') || '{}'); } catch (e) { sig = {}; }
+  // リストのタブがあるのに対象がまだ0社でも、営業対象タブは作っておく（1つのリストに1枚）
+  listTabs_().forEach(function (sh) { var l = listName_(sh); if (!by[l]) by[l] = []; });
+  Object.keys(by).forEach(function (l) {
+    var rows = by[l], h = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(rows)));
+    var name = (TARGET_PREFIX + l).slice(0, 99);
+    var sh = ss.getSheetByName(name);
+    if (sh && sig[l] === h) return;
+    if (!sh) sh = ss.insertSheet(name);
+    sh.clearContents();
+    var vals = [TARGET_COLS].concat(rows);
+    if (sh.getMaxRows() < vals.length) sh.insertRowsAfter(sh.getMaxRows(), vals.length - sh.getMaxRows());
+    sh.getRange(1, 1, vals.length, TARGET_COLS.length).setValues(vals);
+    sh.getRange(1, 1, 1, TARGET_COLS.length).setFontWeight('bold');
+    sig[l] = h; n++;
+  });
+  p.setProperty('targetSig', JSON.stringify(sig));
+  return n ? '営業対象タブを ' + n + '枚 更新' : '';
 }

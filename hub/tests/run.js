@@ -919,6 +919,12 @@ test('一次確認（v1.13）：全件ナビで確かめた「対応できる」
   assert.ok(nw && nw['一次確認'] === '' && /次の回/.test(nw['理由・メモ']), '新しい行は未対応・一次確認まだ');
   const nRows = master().length; E.run_();
   assert.strictEqual(master().length, nRows, '次の回は1回だけ作る');
+  // 営業対象タブ（v1.14）：対応できる会社と、流してまだ送っていない会社。送った会社は外れる
+  const tg = hub.getSheetByName('営業対象：取込');
+  assert.ok(tg, '営業対象タブができる');
+  const tnames = tg.getRange(1, 1, tg.getLastRow(), 3).getValues().map((r) => r[2]);
+  assert.ok(tnames.includes('一次OK社'), '流し中（まだ送っていない）は入る：' + tnames.join(','));
+  assert.ok(!tnames.includes('一次送付社') && tnames.filter((n) => n === '一次成約社').length === 0, '確かめ直し中・送った会社は入らない');
   cfgSet('一次確認（全件ナビ）を使う', 'いいえ');
 });
 test('既存の送付シートの送信日時（v1.13）：1か月以内なら1か月待ち・前なら送ってよい・日時なしは対応できない', () => {
