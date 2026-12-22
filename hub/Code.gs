@@ -14,7 +14,7 @@
  *  - 「送付を止める」を「はい」にすると、配る処理だけをすぐ止める（結果の回収は続ける）
  *  - 1日の配布上限、1回の処理件数、1回の実行時間（4分半）で打ち切り、続きは次の回にする
  */
-var HUB_VERSION = '1.14.0';
+var HUB_VERSION = '1.15.0';
 
 var SH = { tpl: '雛形', listTpl: 'リストの雛形', dash: 'ダッシュボード', master: 'マスター', imp: '取込', dup: '重複・除外', ofza: 'OFZA確認', anken: '案件', cfg: '設定', log: '実行ログ', exist: '既存送付の索引' };
 // リストのタブ：名前が「リスト：」で始まるタブに、リストを見出しごと貼る（例：リスト：美容 / リスト：飲食）
@@ -522,6 +522,7 @@ function run_() {
     updateDash_(mt, ctx);
     try { updateCases_(mt, ctx); } catch (e) { log_('エラー', '案件管理タブ：' + e); }
     try { updateTargets_(mt, ctx); } catch (e) { log_('エラー', '営業対象タブ：' + e); }
+    try { var lg = recordLedger_(mt, ctx); if (lg) out.push(lg); } catch (e) { log_('エラー', '計上タブ：' + e); }
     if ((ctx.more || late_(ctx)) && scheduleContinue_()) out.push('続きを1分後に動かします');
     var msg = out.filter(Boolean).join(' ／ ') || '変化なし';
     setCfg_('最終実行', fmt_(new Date()) + '　' + msg);
@@ -3028,4 +3029,26 @@ function updateTargets_(mt, ctx) {
   });
   p.setProperty('targetSig', JSON.stringify(sig));
   return n ? '営業対象タブを ' + n + '枚 更新' : '';
+}
+
+// 計上（v1.15）：OFZA に記載できた会社を、送付ツールに入る途中で1社1行だけ残す（同じ管理IDは2回書かない）。送付は止めない
+var LEDGER_SHEET = '計上';
+var LEDGER_COLS = ['計上日時', '案件', 'リスト', '管理ID', '会社名', '送る手段', '送付タブ'];
+function recordLedger_(mt, ctx) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(LEDGER_SHEET);
+  if (!sh) { sh = ss.insertSheet(LEDGER_SHEET); sh.getRange(1, 1, 1, LEDGER_COLS.length).setValues([LEDGER_COLS]).setFontWeight('bold'); }
+  var last = sh.getLastRow(), have = {};
+  if (last > 1) sh.getRange(2, 4, last - 1, 1).getDisplayValues().forEach(function (v) { if (v[0]) have[v[0]] = 1; });
+  var now = new Date(), add = [];
+  mt.rows.forEach(function (r) {
+    var id = r.get('管理ID');
+    if (!id || have[id] || r.get('OFZA記載完了') !== true) return;
+    have[id] = 1;
+    add.push([now, r.get('案件'), r.get('リスト'), id, r.get('会社名'), String(r.get('送る手段') || '').split('→')[0], r.get('送付タブ')]);
+  });
+  if (!add.length) return '';
+  if (sh.getMaxRows() < last + add.length) sh.insertRowsAfter(sh.getMaxRows(), last + add.length - sh.getMaxRows());
+  sh.getRange(last + 1, 1, add.length, LEDGER_COLS.length).setValues(add);
+  return '計上 ' + add.length + '社';
 }

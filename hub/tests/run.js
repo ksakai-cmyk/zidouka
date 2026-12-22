@@ -925,6 +925,11 @@ test('一次確認（v1.13）：全件ナビで確かめた「対応できる」
   const tnames = tg.getRange(1, 1, tg.getLastRow(), 3).getValues().map((r) => r[2]);
   assert.ok(tnames.includes('一次OK社'), '流し中（まだ送っていない）は入る：' + tnames.join(','));
   assert.ok(!tnames.includes('一次送付社') && tnames.filter((n) => n === '一次成約社').length === 0, '確かめ直し中・送った会社は入らない');
+  // 計上（v1.15）：OFZA に記載できた会社を1社1行（2回目の実行でも増えない）
+  mset(mrow('一次成約社'), 'OFZA記載完了', true); E.run_(); E.run_();
+  const lg = hub.getSheetByName('計上');
+  const ids = lg.getRange(2, 4, lg.getLastRow() - 1, 1).getValues().map((r) => r[0]);
+  assert.strictEqual(ids.filter((x) => x === master().find((r) => r['会社名'] === '一次成約社' && r['状況'] === '完了')['管理ID']).length, 1, '1社1行');
   cfgSet('一次確認（全件ナビ）を使う', 'いいえ');
 });
 test('既存の送付シートの送信日時（v1.13）：1か月以内なら1か月待ち・前なら送ってよい・日時なしは対応できない', () => {
