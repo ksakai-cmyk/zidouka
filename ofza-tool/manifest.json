@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "OFZA 照合・送付記録",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "description": "会社名・電話番号・代表者で OFZA と照合して送付してよい会社を分け、送付後は OFZA の備考に送付記録を追記します。対象ブック固定モードでは、決めたシートの未処理の行を自動で照合して書き戻します。",
   "action": {
     "default_title": "OFZA 照合・送付記録を開く",

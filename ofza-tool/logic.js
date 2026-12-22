@@ -2128,14 +2128,19 @@ function historyScan(texts, s, now = new Date()) {
   const out = {};
   for (const c of cats) out[c.key] = {label: c.label, bm: c.bm, period: c.period, hits: [], amb: []};
   for (const {field, text} of texts) {
+    // 日付だけの行の下に記録を書く形（例：「2026/12/04 GMAP MV新山」の次の行に「メール送付済み」）：
+    // 日付のない行は、すぐ上（3行以内）の日付のある行の、いちばん後ろの日付で判定する（赤塚さんの決定 12/22）
+    let carry = null, ln = -1;
     for (const raw of String(text || '').split(/\r?\n/)) {
+      ln++;
       const line = raw.normalize('NFKC');
       const low = line.toLowerCase();
-      let dates = null;
+      const own = historyDatesIn(line, now);
+      if (own.length) carry = {d: own[own.length - 1], ln};
+      let dates = own.length ? own : (carry && ln - carry.ln <= 3 ? [{...carry.d, start: -1, end: -1, carried: true}] : own);
       for (const c of cats) {
         if (c.start === null || !c.kws.some(k => low.includes(k.toLowerCase()))) continue;
         if (s.history_fields && !(s.history_fields[c.key] || []).includes(field)) continue;   // この種類で見ない欄
-        if (!dates) dates = historyDatesIn(line, now);
         // 言葉が出てくる所ごとに、そのすぐ前の日付で判断する（1行に何件も書かれた備考のため）
         // 同じ日付の記録は1回だけ数える（「zoom商談」「リスト送付済み」のように言葉が重なっても1件）
         const seenD = new Set();
@@ -2146,7 +2151,7 @@ function historyScan(texts, s, now = new Date()) {
             const dk = d ? d.start : 'none';
             if (seenD.has(dk)) continue;
             seenD.add(dk);
-            const rec = {field, line: snippetAt(line, pos, kl.length)};
+            const rec = {field, line: snippetAt(line, pos, kl.length) + (d && d.carried ? `（日付は上の行の ${d.text}）` : '')};
             if (!d) { out[c.key].amb.push({...rec, why: '日付が書かれていない'}); continue; }
             if (d.certain) { if (d.date.getTime() >= c.start) out[c.key].hits.push({...rec, date: d.date}); continue; }
             const in0 = d.date.getTime() >= c.start, in1 = d.alt.getTime() >= c.start;
