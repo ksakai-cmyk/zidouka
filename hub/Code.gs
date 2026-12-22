@@ -14,7 +14,7 @@
  *  - 「送付を止める」を「はい」にすると、配る処理だけをすぐ止める（結果の回収は続ける）
  *  - 1日の配布上限、1回の処理件数、1回の実行時間（4分半）で打ち切り、続きは次の回にする
  */
-var HUB_VERSION = '1.9.0';
+var HUB_VERSION = '1.9.1';
 
 var SH = { dash: 'ダッシュボード', master: 'マスター', imp: '取込', dup: '重複・除外', ofza: 'OFZA確認', anken: '案件', cfg: '設定', log: '実行ログ', exist: '既存送付の索引' };
 // リストのタブ：名前が「リスト：」で始まるタブに、リストを見出しごと貼る（例：リスト：美容 / リスト：飲食）
@@ -194,8 +194,10 @@ var HUB_ID_HEADER = '管理ID（統合ブック）';
 // 結果の分け方
 var RESULT_OK = ['送信済み', '要確認', '下書き'];   // 下書き＝Gmail の下書きに入れた（人が確かめて送る）。次の手段には回さない
                        // 届いた（かもしれない）
-var RESULT_NG = ['フォームなし', '要手動', '送信失敗', 'スキップ', '重複', 'DM不可'];
-var PENDING = ['予定', '配布済み', '送付待ち', '処理中', '送信中', ''];
+var RESULT_NG = ['フォームなし', '要手動', '送信失敗', 'スキップ', 'DM不可', 'エラー'];   // エラー＝一括送信ツールの L列（送れていない）
+// 次の手段に回さず、人が確かめるまで止める結果（重複＝同じ会社へ別のタブ・ツールから送った可能性）。知らない値も同じ扱い
+var RESULT_HOLD = ['重複'];
+var PENDING = ['予定', '配布済み', '送付待ち', '処理中', '送信中', '未送信', ''];
 var HOLD = '送信待ち';            // 「OFZA〜本文作成まで」で流した行。本文は作るが、送らずに待つ（フォーム送信ツールの G 列）
 var MODES = ['OFZA〜送付まで（一括）', 'OFZA〜本文作成まで（送付は待つ）', '準備済みを送付', 'OFZAに記載のみ（送付は待つ）', '記載済みを送付'];
 var ORDERS = ['古い順', '新しい順'];
@@ -232,15 +234,31 @@ function markForRecord_(mt, anken, n, list, order) {
 // OFZA に記載済みで送付を待っている行を n 件、送信に回す
 function sendRecorded_(mt, ctx, anken, n, list, order) {
   if (!(n > 0)) return '件数が 0 なので送りませんでした';
-  var picked = 0;
+  var picked = 0, staleN = 0;
   ordered_(mt.rows, order).forEach(function (r) {
     if (picked >= n || r.get('状況') !== '送付中' || r.get('OFZA記載完了') !== true || !hasBody_(r) || !pickable_(r, anken, list)) return;
     if (r.get('流し方') === '送付まで') return;
+    if (ofzaStale_(r, ctx && ctx.cfg)) { holdStaleRecorded_(r, ctx && ctx.cfg); staleN++; return; }
     r.set('流し方', '送付まで'); r.set('最終更新', new Date()); picked++;
   });
   var rel = picked && ctx && ctx.full ? releaseRecorded_(mt, ctx) : '';
   LAST_RELEASED = picked;
-  return (anken && anken !== 'すべて' ? '案件「' + anken + '」' : 'すべての案件') + 'の記載済みから ' + picked + '件を送付に回しました' + (rel ? '（' + rel + '）' : '') + (picked < n ? '（記載済みで送付待ちの行が ' + n + '件に足りませんでした）' : '');
+  return (anken && anken !== 'すべて' ? '案件「' + anken + '」' : 'すべての案件') + 'の記載済みから ' + picked + '件を送付に回しました' + (rel ? '（' + rel + '）' : '') + (picked < n ? '（記載済みで送付待ちの行が ' + n + '件に足りませんでした）' : '') + (staleN ? '。OFZA の確認が古い ' + staleN + '件は要確認にしました' : '');
+}
+// OFZA の確認が有効日数（設定。初期3日）を過ぎていないか。日時が空も「過ぎた」とみなす
+function ofzaStale_(r, cfg) {
+  var validMs = num_(cfg && cfg['OFZA確認の有効日数'], 3) * 86400000;
+  if (!(validMs > 0)) return false;
+  var at = r.get('OFZA確認日時');
+  var ms = at instanceof Date ? at.getTime() : (at ? new Date(at).getTime() : 0);
+  return !ms || Date.now() - ms > validMs;
+}
+// OFZA に記載済みでも確認が古い行は、自動では送らずに止める（記載し直すと自分たちの記録で「送付1月以内NG」になるため、人が OFZA を見て決める）
+function holdStaleRecorded_(r, cfg) {
+  Object.keys(CH).forEach(function (k) { if (String(r.get(CH[k].cell)).indexOf(HOLD) === 0) r.set(CH[k].cell, '中止'); });
+  r.set('状況', '要確認');
+  r.set('理由・メモ', 'OFZA に記載済みですが、確認から ' + num_(cfg && cfg['OFZA確認の有効日数'], 3) + '日を過ぎたので送っていません。OFZA を見て、送ってよければ手動指定で流し直してください');
+  r.set('最終更新', new Date());
 }
 function isPending_(v) { v = String(v == null ? '' : v).trim(); return PENDING.indexOf(v) >= 0 || v.indexOf(HOLD) === 0; }
 var STOP_WORD = '営業禁止';
@@ -652,6 +670,8 @@ function rowKeys_(rec) {
   if (dom && !igHandle_(rec['HP'])) out.push('HP ' + dom);
   var h = igHandle_(rec['Instagram']);
   if (h) out.push('Instagram @' + h);
+  var m = String(rec['メールアドレス'] || '').trim().toLowerCase().match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/);
+  if (m) out.push('メール ' + m[0]);   // v1.9.1：統合の中の重複にもメールを使う（既存ブックの照合と同じキー）
   return out;
 }
 
@@ -697,7 +717,8 @@ function stage_(r) {
   if (/^要確認/.test(st)) return '要確認';
   if (/^対象外/.test(st)) return '対象外';
   var cells = Object.keys(CH).map(function (c) { return String(r.get(CH[c].cell) || ''); });
-  var sent = cells.some(function (v) { return v === '送信済み' || v === '要確認'; });
+  if (!cells.some(function (v) { return v === '送信済み'; }) && cells.some(function (v) { return v === '要確認'; })) return '要確認';
+  var sent = cells.some(function (v) { return v === '送信済み'; });
   var draft = cells.some(function (v) { return v === '下書き'; });
   if (st === '完了' || (st === '送付中' && (sent || draft))) {
     if (!sent && draft) return '下書き';
@@ -857,6 +878,7 @@ function releaseRecorded_(mt, ctx) {
   mt.rows.forEach(function (r) {
     if (r.get('状況') !== '送付中' || r.get('流し方') === '準備まで' || r.get('流し方') === '記載まで') return;
     if (RECORD_GATE && r.get('OFZA記載完了') !== true) return;
+    if (ofzaStale_(r, ctx.cfg)) { if (Object.keys(CH).some(function (k) { return r.get(CH[k].cell) === HOLD + '（本文あり）'; })) holdStaleRecorded_(r, ctx.cfg); return; }
     Object.keys(CH).forEach(function (k) {
       if (r.get(CH[k].cell) !== HOLD + '（本文あり）') return;
       var t = toolFor_(ctx, k, r.get('案件'));
@@ -905,9 +927,9 @@ function releasePrepared_(mt, ctx, anken, n, list, order) {
   if (!(n > 0)) return '件数が 0 なので送りませんでした';
   var all = !anken || anken === 'すべて';
   var allL = !list || list === 'すべて';
-  var groups = {}; // ツールのタブごとに、候補の管理ID を古い順に
-  var order = [];
-  mt.rows.forEach(function (r) {
+  var groups = {}; // ツールのタブごとに、候補の管理ID を（指定の順で）
+  var sortBy = order, order = [];
+  ordered_(mt.rows, sortBy).forEach(function (r) {
     if (r.get('状況') !== '送付中' || r.get('流し方') !== '準備まで') return;
     if (!all && r.get('案件') !== anken) return;
     if (!allL && r.get('リスト') !== list) return;
@@ -925,6 +947,7 @@ function releasePrepared_(mt, ctx, anken, n, list, order) {
       var at = x.row.get('OFZA確認日時');
       var ms = at instanceof Date ? at.getTime() : (at ? new Date(at).getTime() : 0);
       if (validMs > 0 && (!ms || Date.now() - ms > validMs)) {
+        if (x.row.get('OFZA記載完了') === true) { if (x.row.get('状況') === '送付中') holdStaleRecorded_(x.row, ctx.cfg); return false; }
         if (x.row.get('_recheck') !== 1) { x.row.set('OFZA確認', ''); x.row.set('OFZA確認日時', ''); x.row.set('_recheck', 1); x.row.set('理由・メモ', '送付の前に OFZA で確認し直し中'); stale++; }
         return false;
       }
@@ -1260,12 +1283,7 @@ function syncOfza_(mt, ctx) {
 function existingIds_(cfg) {
   return String(cfg['重複を照合する既存ブックID'] || '').split(/[,\s、]+/).map(bookId_).filter(function (x) { return x && x.length >= 20; });
 }
-function existingKeys_(o) {
-  var ks = rowKeys_(o);
-  var m = String(o['メールアドレス'] || '').trim().toLowerCase().match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/);
-  if (m) ks.push('メール ' + m[0]);
-  return ks;
-}
+function existingKeys_(o) { return rowKeys_(o); }
 function refreshExistingIndex_(ctx) {
   var ids = existingIds_(ctx.cfg);
   var p = PropertiesService.getScriptProperties();
@@ -1306,9 +1324,10 @@ function refreshExistingIndex_(ctx) {
       if (out.length) { ix.getRange(ix.getLastRow() + 1, 1, out.length, 2).setValues(out); added += out.length; }
     }
   }
-  st.done = true;
+  // 1冊でも開けなかったら索引は未完成のまま（新しく配る分は待つ。次の回に開けなかったブックだけ読み直す）（v1.9.1）
+  st.done = errs.length === 0;
   p.setProperty('existIndex', JSON.stringify(st));
-  if (errs.length) log_('エラー', '既存ブックを開けませんでした（照合から外しています）：' + errs.join(' ／ '));
+  if (errs.length) { log_('注意', '既存ブックを開けなかったので、重複の照合が終わるまで新しく配るのを待っています：' + errs.join(' ／ ')); return '既存ブックの索引が未完成（開けないブック ' + errs.length + '冊）'; }
   return '既存の送付ブックの索引を作りました（' + st.read.length + 'タブ）';
 }
 // マスターの行が既存ブックにあるか。あれば「どこ：キー」、索引が未完成なら 'wait'
@@ -1402,6 +1421,8 @@ function decideRoute_(row, cfg, ankens) {
   var ofza = String(row['OFZA確認'] || '').trim();
   if (!ofza) return { state: 'OFZA待ち', channels: [], reason: '' };
   if (OFZA_NG.indexOf(ofza) >= 0) return { state: '除外', channels: [], reason: 'OFZA：' + ofza };
+  // 営業お断り（メール等も）は手動指定より優先する（v1.9.1）
+  if (/メール等も/.test(String(row['営業お断り'] || ''))) return { state: '除外', channels: [], reason: '営業お断り（メール・フォームも）' + (manual ? '。手動指定より優先' : '') };
   // 手動指定は OFZA が OK か「判定不可NG」（人が確かめた）のときだけ効く。成約済みなどの NG は手動でも送らない
   if (manual) {
     var m = manual.split(/[,，、→\s]+/).filter(function (x) { return CH[x]; });
@@ -1488,6 +1509,12 @@ function dispatchRows_(mt, ctx) {
     var onlyIfFailed = /送れなかった/.test(String(a.mode || ''));
     var next = nextStep_(rowObj_(r), { onlyIfFailed: onlyIfFailed, stopOnBan: stopOnBan, interval: interval, now: Date.now() });
     if (next.action === 'wait') continue;
+    if (next.action === 'hold') {
+      Object.keys(CH).forEach(function (k2) { if (r.get(CH[k2].cell) === '予定') r.set(CH[k2].cell, '中止'); });
+      r.set('状況', '要確認'); r.set('理由・メモ', next.reason); r.set('最終更新', new Date());
+      stopped++;
+      continue;
+    }
     if (next.action === 'finish' || next.action === 'stop') {
       next.cancel.forEach(function (k) { r.set(CH[k].cell, next.action === 'stop' ? '中止' : '不要（送付済み）'); });
       r.set('状況', next.action === 'stop' ? (banExclude ? '除外' : '要確認') : next.delivered === false ? '送付できず' : '完了');
@@ -1575,6 +1602,10 @@ function nextStep_(row, opt) {
     }
     if (isPending_(v)) return { action: 'wait' }; // 配布済み・送信待ち・処理中・送信中
     if (RESULT_OK.indexOf(v) >= 0) anyOk = true;
+    else if (RESULT_NG.indexOf(v) < 0 && v !== '—' && v !== '中止' && !/^不要/.test(v)) {
+      // 重複・知らない結果：届いたかどうか分からないので、次の手段には回さずに止める
+      return { action: 'hold', reason: k + 'の結果が「' + v + '」' + (RESULT_HOLD.indexOf(v) >= 0 ? '（同じ会社へすでに送っている可能性）' : '（知らない結果）') + 'なので、ほかの手段には回していません。確かめてください' };
+    }
     var at = row[CH[k].at];
     var ms = at instanceof Date ? at.getTime() : (at ? new Date(at).getTime() : 0);
     if (ms) lastAt = Math.max(lastAt, ms);
@@ -1767,6 +1798,9 @@ function formTool_(bookId, tab) {
       var pickF = cand.sort(function (a, b) { return a.ord - b.ord; }).slice(0, limit);
       pickF.forEach(function (c) { ok[c.key] = true; });
       setCells_(sh, pickF.map(function (c) { return 'G' + c.row; }), ''); // まとめて1回で書く
+      // フォーム送信ツールは OFZA状況が「記載済み（送付許可）」の行だけ送るので、送りに回した行はここで書いておく
+      var lc = sh.getLastColumn(), oc = lc ? sh.getRange(1, 1, 1, lc).getDisplayValues()[0].map(function (x) { return String(x).trim(); }).indexOf(OFZA_STATE_HEADER) : -1;
+      if (oc >= 0 && pickF.length) setCells_(sh, pickF.map(function (c) { return colLetter_(oc + 1) + c.row; }), OFZA_STATE.ok);
       return ok;
     }
   };
@@ -1920,9 +1954,14 @@ function followup_(sh, bookId, row, x, r, ctx) {
   }
   var at = toDate_(x[MAIL.sentAt - 1]);
   if (cur || String(x[MAIL.done - 1] || '').trim() !== '済み' || !at) return false;
+  // 追撃を決める前に、N列にすでに返信などが書かれていたら上書きしない（v1.9.1）
+  if (nv && nv !== '未返信' && nv.charAt(0) !== '=') {
+    r.set('追撃', 'しない（' + nv.slice(0, 20) + '）'); r.set('最終更新', new Date());
+    return true;
+  }
   var a = ankenOf_(ctx, r.get('案件'));
   if (!a.followup) {
-    sh.getRange(row, MAIL.state).clearContent();
+    if (!nv || nv.charAt(0) === '=') sh.getRange(row, MAIL.state).clearContent();
     r.set('追撃', 'しない'); r.set('最終更新', new Date());
     return true;
   }

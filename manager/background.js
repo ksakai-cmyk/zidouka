@@ -116,7 +116,7 @@ async function startJob({ anken, list, count, mode, order }) {
   await log(`統合ブック：${r.result}`);
   // 1件も流れなかったら、ツールは動かさない（「終わりました」と出て何もしていない、を防ぐ）
   if (r.released === 0) return { ok: false, error: '流せる会社が 0件でした：' + r.result };
-  const job = { anken, list: list && list !== 'すべて' ? list : '', count, mode, kind, sheets: r.sheets || {}, noCompose: r.compose === '人に頼む', startedAt: Date.now(), round: 0, dispatched: false,
+  const job = { anken, list: list && list !== 'すべて' ? list : '', count, released: r.released, mode, kind, sheets: r.sheets || {}, noCompose: r.compose === '人に頼む', startedAt: Date.now(), round: 0, dispatched: false,
     phase: kind === 'all' || kind === 'prep' ? 'ofza' : 'tools', steps: [], i: 0, ofzaSince: Date.now() };
   if (job.phase === 'tools') job.steps = MGR.buildSteps(kind, job.sheets, { noCompose: job.noCompose });
   await set({ mgr_job: job, mgr_watch: null });
@@ -257,7 +257,7 @@ async function tickJob() {
       }
       job.phase = 'done'; job.endedAt = now;
       await set({ mgr_job: job });
-      const msg = `終わりました：${job.anken}・${job.count}件・${job.mode}`;
+      const msg = `終わりました：${job.anken}・${job.mode}・依頼 ${job.count}件のうち流したのは ${job.released != null ? job.released : '？'}件（送れたかどうかは統合ブックの段階で確かめてください）`;
       await log(msg);
       chrome.notifications.create({ type: 'basic', iconUrl: 'icons/icon48.png', title: '営業オート管理', message: msg });
       return;

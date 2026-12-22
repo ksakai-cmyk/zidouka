@@ -72,7 +72,7 @@ tp.put(1, 1, '追撃の件名（任意）'); tp.put(1, 2, '【再送】ご案内
 G.setupHub();
 const cfgSh = hub.getSheetByName('設定');
 const cfgSet = (k, v) => { const keys = cfgSh.getRange(1, 1, cfgSh.getLastRow(), 1).getValues(); const i = keys.findIndex((r) => r[0] === k); assert.ok(i >= 0, k); cfgSh.put(i + 1, 2, v); };
-cfgSet('フォーム送信ブックID', FORM_ID); cfgSet('メール送信ブックID', MAIL_ID);
+cfgSet('フォーム送信ブックID', FORM_ID); cfgSet('メール送信ブックID', MAIL_ID); cfgSet('重複を照合する既存ブックID', ''); // 既存ブックの照合は run.js・review-cases.js で確かめる（ここでは開けるブックがない）
 G.ensureToolTabs_(G.readCfg_());
 const fs1 = fb.getSheetByName('統合ブック'), ms = mb.getSheetByName('統合ブック');
 

@@ -91,13 +91,29 @@ function igUnitTests() {
     ['F店', 'https://f.example.jp/', '', 's', '', false, '', '', '', '', '', '@f_shop']
   ];
   const sheet = {
-    getName: () => 'テスト', getLastRow: () => grid.length, getMaxColumns: () => 12,
-    getRange: (r, c, n, m) => ({ getValues: () => grid.slice(r - 1, r - 1 + (n || 1)).map((row) => row.slice(c - 1, c - 1 + (m || 1))) })
+    getName: () => 'テスト', getLastRow: () => grid.length, getMaxColumns: () => 12, getLastColumn: () => 12,
+    getRange: (r, c, n, m) => { const g = () => grid.slice(r - 1, r - 1 + (n || 1)).map((row) => row.slice(c - 1, c - 1 + (m || 1))); return { getValues: g, getDisplayValues: g }; }
   };
   const ss = { getSheetByName: (n) => (n === 'テスト' ? sheet : null), getSheets: () => [sheet] };
   gs.keywords_ = () => [];
   const form = gs.list_(ss, 'テスト', 50, false);
   const dm = gs.list_(ss, 'テスト', 50, false, 'dm');
+  // 統合ブックのタブ：M列に管理ID・Q列に OFZA状況。記載済み（送付許可）の行だけが候補（G列が空でも、記載前は送らない）
+  {
+    const H = ['会社名', 'HP', '電話', '件名', '本文', '済', 'ステータス', '日時', '理由', '文字数', 'ジャンル', '問い合わせ先指定URL', '管理ID（統合ブック）', 'N', 'O', 'P', 'OFZA状況'];
+    const g2 = [H,
+      ['P社', 'https://p.example.jp/', '', 's', '本文', true, '', '', '', '', '', '', 'H1', '', '', '', '記載済み（送付許可）'],
+      ['Q社', 'https://q.example.jp/', '', 's', '本文', true, '', '', '', '', '', '', 'H2', '', '', '', '記載前（本文済み）'],
+      ['R社', 'https://r.example.jp/', '', 's', '本文', true, '', '', '', '', '', '', 'H3', '', '', '', ''],
+      ['S社', 'https://s.example.jp/', '', 's', '本文', true, '送信待ち', '', '', '', '', '', 'H4', '', '', '', '記載済み（送付許可）']];
+    const sh2 = { getName: () => '統合ブック', getLastRow: () => g2.length, getMaxColumns: () => 17, getLastColumn: () => 17,
+      getRange: (r, c, n, m) => { const g = () => g2.slice(r - 1, r - 1 + (n || 1)).map((row) => row.slice(c - 1, c - 1 + (m || 1))); return { getValues: g, getDisplayValues: g }; } };
+    const ss2 = { getSheetByName: (n) => (n === '統合ブック' ? sh2 : null), getSheets: () => [sh2] };
+    const got = gs.list_(ss2, '統合ブック', 50, false);
+    const names = (got.rows || []).map((x) => x.company || x.url);
+    if ((got.rows || []).length !== 1 || !/p\.example/.test(JSON.stringify(got.rows[0]))) throw new Error('統合ブックの OFZA状況による絞り込みが違う：' + JSON.stringify(names));
+    console.log('✓ 統合ブックのタブは OFZA状況が「記載済み（送付許可）」の行だけを送る（記載前・空欄・送信待ちは送らない）');
+  }
   const names = (j) => j.rows.map((r) => r.company).join(',');
   if (names(form) !== 'A社,D社') errs.push(`フォームで送る行: ${names(form)}（期待 A社,D社）`);
   if (names(dm) !== 'B店,C店') errs.push(`DM で送る行: ${names(dm)}（期待 B店,C店。E店は同じアカウントなので1件にまとめる）`);

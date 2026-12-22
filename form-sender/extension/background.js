@@ -974,7 +974,11 @@ async function doSubmit(job) {
   const st = await getSettings();
   if (st.source === 'sheet' && job.claimed && !job.marked) {
     try { await gas({ action: 'mark', row: job.row.row, sheet: job.row.sheet || '', url: job.row.url, claimId: job.claimId }); job.marked = true; }
-    catch (e) { await dlog(job, '「送信中」の記録に失敗: ' + e.message); }
+    catch (e) {
+      // 「送信中」を記録できないまま押すと、止まったときに同じ行をもう一度送るおそれがある。押さずに要確認で止める（1.9.2）
+      await dlog(job, '「送信中」の記録に失敗: ' + e.message);
+      return finishJob(job, '要確認', '「送信中」をシートに記録できなかったので、送信ボタンは押していません（' + e.message + '）');
+    }
     if (!(await isCurrent(job))) return;
   }
   // 入力から時間がたっているので、念のため入力し直してから押す（ページ側で消された・別タブ操作の影響を避ける）
@@ -988,7 +992,11 @@ async function doSubmit(job) {
   job.waitedMore = 0;
   if (!(await saveJob(job))) return;
   let r;
-  try { [r] = await runInFrames(job.tabId, () => window.__FS.submit(), [], [job.formFrame]); } catch (e) { r = null; }
+  try { [r] = await runInFrames(job.tabId, () => window.__FS.submit(), [], [job.formFrame]); }
+  catch (e) {
+    // 押す途中で応答が切れた：押せたかどうか分からないので、失敗（＝次の手段へ）ではなく要確認にする（1.9.2）
+    return finishJob(job, '要確認', '送信ボタンを押す途中で応答が切れました（押せたかどうか分かりません）：' + (e && e.message || e));
+  }
   const res = r && r.result;
   if (!res || !res.ok) {
     const msg = (res && res.error) || '送信ボタンが見つかりません';

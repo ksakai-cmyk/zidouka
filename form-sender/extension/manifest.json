@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "問い合わせフォーム送信ツール",
-  "version": "1.9.1",
+  "version": "1.9.2",
   "description": "スプレッドシートの送信リストをもとに、各社の問い合わせフォーム（またはInstagram DM）に入力・送信します。",
   "permissions": [
     "storage",

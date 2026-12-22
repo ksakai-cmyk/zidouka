@@ -207,6 +207,11 @@ function values_(sh) {
   var url = sh.getRange(2, COL.url, n, 1).getValues();
   var fgh = sh.getRange(2, COL.ready, n, 3).getValues();   // F 本文作成済み / G ステータス / H 送信日時
   var tg = sh.getMaxColumns() >= COL.target ? sh.getRange(2, COL.target, n, 1).getValues() : null;   // L 問い合わせ先指定URL
+  // 統合ブックのタブ：見出し「管理ID（統合ブック）」「OFZA状況」の列も読む（記載済みでない行は、G列が空でも送らない）
+  var lc = sh.getLastColumn(), hs = lc ? sh.getRange(1, 1, 1, lc).getDisplayValues()[0].map(function (x) { return String(x).trim(); }) : [];
+  var hc = hs.indexOf('管理ID（統合ブック）'), oc = hs.indexOf('OFZA状況');
+  var hid = hc >= 0 ? sh.getRange(2, hc + 1, n, 1).getValues() : null;
+  var ost = hid && oc >= 0 ? sh.getRange(2, oc + 1, n, 1).getValues() : null;
   var out = new Array(n);
   for (var i = 0; i < n; i++) {
     var r = [];
@@ -215,6 +220,7 @@ function values_(sh) {
     r[COL.status - 1] = fgh[i][1];
     r[COL.sentAt - 1] = fgh[i][2];
     r[COL.target - 1] = tg ? tg[i][0] : '';
+    if (hid) { r[12] = hid[i][0]; r[16] = ost ? ost[i][0] : ''; }   // M 管理ID ／ Q OFZA状況（統合ブックのタブだけ）
     out[i] = r;
   }
   return out;
@@ -281,6 +287,8 @@ function isStale_(sentAt) {
 function isPending_(r) {
   if (r[COL.ready - 1] !== true) return false;                 // 本文作成済みのチェックがない行は送らない
   if (!String(r[COL.url - 1]).trim()) return false;
+  // 統合ブックの行（M列に管理ID）は、OFZA状況が「記載済み（送付許可）」のときだけ送る（G列が消されても送らない）（1.8.3）
+  if (String(r[12] == null ? '' : r[12]).trim() && !/^記載済み/.test(String(r[16] == null ? '' : r[16]).trim())) return false;
   var status = String(r[COL.status - 1]).trim();
   if (status === '' || status === '未送信') return true;
   if (status === PROCESSING) return isStale_(r[COL.sentAt - 1]); // 止まったままの行だけ再対象（送信ボタンを押す前の行）
