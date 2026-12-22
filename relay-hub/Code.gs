@@ -179,7 +179,8 @@ function readBooks_(ctx, mt) {
     var ch = x[0], L = x[1], tab = String(x[3]);
     try {
       var found = false;
-      SpreadsheetApp.openById(x[2]).getSheets().forEach(function (sh) {
+      var book = SpreadsheetApp.openById(x[2]), title = book.getName();
+      book.getSheets().forEach(function (sh) {
         var lc = sh.getLastColumn(), last = sh.getLastRow();
         if (last < L.head || lc < 3) return;
         var h = sh.getRange(L.head, 1, 1, Math.max(lc, L.id)).getDisplayValues()[0].map(function (v) { return String(v).trim(); });
@@ -195,19 +196,20 @@ function readBooks_(ctx, mt) {
         var n = last - L.head; if (n < 1) return;
         var w = Math.max(L.id, 12), v = sh.getRange(L.head + 1, 1, n, w).getValues();
         if (mine && !h[L.id - 1] && v.some(function (r) { return String(r[L.id - 1]).trim(); })) throw new Error('タブ「' + tab + '」の管理IDの列に、見出しのない値があります');
-        v.forEach(function (r, i) { readRow_(res, ch, L, sh, r, L.head + 1 + i, mine); });
+        var place = title + '／' + sh.getName() + ' ';   // 行ごとに名前を聞くと何分もかかるので、先に1回だけ
+        v.forEach(function (r, i) { readRow_(res, ch, L, place, r, L.head + 1 + i, mine); });
       });
       if (!found) throw new Error('タブ「' + tab + '」がありません');
     } catch (e) { res.ok = false; res.errors.push(ch + '：' + (e && e.message || e)); }
   });
   return res;
 }
-function readRow_(res, ch, L, sh, r, row, mine) {
+function readRow_(res, ch, L, place, r, row, mine) {
   var g = function (c) { return c ? String(r[c - 1] == null ? '' : r[c - 1]).trim() : ''; };
   if (!g(L.name) && !g(L.url) && !g(L.email)) return;
   var st = g(L.status), at = toDate_(r[L.at - 1]);
   if (ch === 'メール' && !st && g(L.why)) st = 'エラー';
-  var one = { ch: ch, st: st, at: at, why: g(L.why), where: sh.getParent().getName() + '／' + sh.getName() + ' ' + row + '行目' };
+  var one = { ch: ch, st: st, at: at, why: g(L.why), where: place + row + '行目' };
   var id = mine ? g(L.id) : '';
   if (/^N\d{6,}-\d+$/.test(id)) { res.own[id] = one; return; }
   var kind = BANNED.indexOf(st) >= 0 ? 'ban' : SENT.indexOf(st) >= 0 || (at && FAILED.indexOf(st) < 0) ? 'sent' : FAILED.indexOf(st) >= 0 ? 'fail' : 'pending';

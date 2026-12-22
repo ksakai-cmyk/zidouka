@@ -2,7 +2,6 @@
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert');
 const { makeGlobals, FakeBook, FakeSheet } = require('../../hub/tests/fake-gas.js');
-FakeSheet.prototype.getParent = function () { return this.book; };
 const FID = '1KJFTzmvtEW48DNmOrPW__nkd33eybEFEtqRbEMS4NIE', MID = '13XwFJTzjz_6__LyJYGr1arJgTWiHQ8-hkHlwNKrB8wE';
 const T0 = Date.parse('2026-12-22T03:00:00Z');
 function world() {
