@@ -2089,13 +2089,20 @@ function catPeriod(s, k, now) {
   const u = s[k + '_period_unit'] || (s[k + '_period_value'] === undefined && s.history_months ? 'month' : d[k + '_period_unit']);
   return {start: periodStart({resend_value: v, resend_unit: u}, now), period: `${v}${u === 'day' ? '日' : 'か月'}`};
 }
+// 送付の期間：sent_rule（{from, months}）があれば、その日から後の記録だけ months か月で見る（送付ハブの決まり。前の記録は今までどおり）
+function sentPeriod(s, now) {
+  const start = periodStart(s, now), rule = s.sent_rule, from = rule && Date.parse(String(rule.from || '').replace(/\//g, '-') + 'T00:00:00');
+  if (start === null || !from || !(rule.months > 0)) return {start, period: periodLabel(s)};
+  const start2 = Math.max(monthsAgo(rule.months, now), from);
+  return start2 < start ? {start: start2, period: `${rule.months}か月`} : {start, period: periodLabel(s)};
+}
 function historyCats(s, now) {
   const core = String(s.record_text || '').split('{日付}').join(' ').replace(/\s+/g, ' ').trim();
   return [
     {key: 'meeting', label: 'Zoom・商談', bm: '商談済みNG', kws: splitKw(s.meeting_keywords), ...catPeriod(s, 'meeting', now)},
     {key: 'screen', label: '画面誘導', bm: '画面誘導NG', kws: splitKw(s.screen_keywords), ...catPeriod(s, 'screen', now)},
     {key: 'inquiry', label: '問い合わせ', bm: '判定不可NG', kws: splitKw(s.inquiry_keywords), ...catPeriod(s, 'inquiry', now)},
-    {key: 'sent', label: '送付', bm: '送付1月以内NG', kws: Array.from(new Set([...splitKw(s.sent_keywords), 'リスト送付済み', ...(core.length >= 2 ? [core.normalize('NFKC')] : [])])), start: periodStart(s, now), period: periodLabel(s)},
+    {key: 'sent', label: '送付', bm: '送付1月以内NG', kws: Array.from(new Set([...splitKw(s.sent_keywords), 'リスト送付済み', ...(core.length >= 2 ? [core.normalize('NFKC')] : [])])), ...sentPeriod(s, now)},
   ];
 }
 // texts：[{field, text}]。言葉のある行ごとに、期間内か（hits）・年が分からず期間内か決められないか（amb）を返す

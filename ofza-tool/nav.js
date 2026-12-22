@@ -209,7 +209,7 @@ async function firstRunOnce(settings, opts = {}) {
     out.left = todo.left;
     if (!items.length) break;
     const results = [];
-    const nav = new NavOfza(settings);
+    const nav = new NavOfza(todo.sentRule ? {...settings, sent_rule: todo.sentRule} : settings);
     let k = 0;
     const one = async () => {
       while (k < items.length) {
@@ -225,7 +225,7 @@ async function firstRunOnce(settings, opts = {}) {
       }
     };
     await Promise.all([one(), one(), one()]);
-    const r = await navHubCall({action: 'firstResult', results}, 4);
+    const r = await navHubCall({action: 'firstResult', results, nav: navIndex.date}, 4);
     out.done += r.done || 0; out.hold += r.hold || 0;
     for (const x of results) { if (x.hold) continue; if (/問題なし/.test(x.bm)) out.ok++; else out.ng++; }
   }

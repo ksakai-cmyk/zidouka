@@ -35,7 +35,7 @@ const ctx = {
 ctx.store = {get: async (k) => mem[k], set: async (k, v) => { mem[k] = v; }};
 vm.createContext(ctx);
 const src = ['logic.js', 'fixed.js', 'nav.js'].map((f) => fs.readFileSync(path.join(dir, f), 'utf8').replace(/^if \(typeof module !== 'undefined'\).*$/m, '')).join('\n;\n');
-vm.runInContext(src + '\n;this.__t = {navSync, navFind, navIndex, NavOfza, firstRunOnce, DEFAULT_SETTINGS, FIXED_BM};', ctx);
+vm.runInContext(src + '\n;this.__t = {navSync, navFind, navIndex, NavOfza, firstRunOnce, DEFAULT_SETTINGS, FIXED_BM, historyScan};', ctx);
 const T = ctx.__t;
 let pass = 0, fail = 0;
 const test = async (name, fn) => { try { await fn(); pass++; console.log('  ok  ' + name); } catch (e) { fail++; console.log('  NG  ' + name + '\n      ' + (e && e.stack || e)); } };
@@ -59,6 +59,16 @@ const test = async (name, fn) => { try { await fn(); pass++; console.log('  ok  
     assert.strictEqual(by.H4.bm, T.FIXED_BM.ok, '未登録は送ってよい：' + JSON.stringify(by.H4));
     assert.ok(!calls.some((c) => !/^(navMeta|navPart|navCols|navRows|firstTodo|firstResult)$/.test(c)), calls.join(','));
     assert.strictEqual(out.done, 4);
+  });
+  await test('送付ハブの決まり：切り替え日から後の送付は2か月、前の送付は1か月', async () => {
+    const st = {...T.DEFAULT_SETTINGS, affiliation: 'AP'}, rule = {...st, sent_rule: {from: '2026/12/22', months: 2}};
+    const field = (st.history_fields && (st.history_fields.sent || [])[0]) || '備考【AP】';
+    const hit = (s, d, now) => T.historyScan([{field, text: `${d} リスト送付済み`}], s, new Date(now)).sent.hits.length > 0;
+    assert.ok(hit(rule, '2026/12/22', '2027-02-10T10:00:00+09:00'), '12/22 は2か月止める');
+    assert.ok(!hit(st, '2026/12/22', '2027-02-10T10:00:00+09:00'), '決まりがなければ今までどおり1か月');
+    assert.ok(!hit(rule, '2026/12/21', '2027-02-10T10:00:00+09:00'), '12/21 は1か月で外れる');
+    assert.ok(!hit(rule, '2026/12/22', '2027-02-24T10:00:00+09:00'), '2か月たてば外れる');
+    assert.ok(hit(rule, '2026/12/15', '2026-12-22T10:00:00+09:00'), '前の送付も1か月は止める');
   });
   console.log(`\n${pass} 件 OK / ${fail} 件 NG`);
   process.exit(fail ? 1 : 0);
