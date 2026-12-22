@@ -5,7 +5,7 @@
 //   chrome.storage・chrome.alarms は使えない（Chrome 153 で実測）。そのため、
 //   ・offscreen：公式サイトの HTML の解析（DOMParser が必要な処理）だけ
 //   ・この service worker：定期実行（alarms）・OFZA との通信（ログイン済みタブ経由）・スプレッドシート（GAS）との通信・保存
-importScripts('logic.js', 'fixed.js');
+importScripts('logic.js', 'fixed.js', 'hub-config.js', 'nav.js');
 
 const APP_URL = chrome.runtime.getURL('app.html');
 async function openApp(hash) {
@@ -107,6 +107,45 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
 });
 schedule();
 startupOnce();
+firstSchedule();
+
+// ------------------------------------------------------------------ 一次確認（全件ナビ）v1.7.0
+// 統合ブックのつなぎ先が入っていれば、2分ごとに統合ブックの「一次確認まだ」の会社を全件ナビで確かめて返す。
+// OFZA には接続しない（送る直前の OFZA の確認と記載は今までどおり）。止めたいときは first_enabled を false に
+const FIRST_ALARM = 'ofza-first';
+async function firstSchedule() {
+  const on = !!navHub().url && (await store.get('first_enabled')) !== false;
+  const cur = await chrome.alarms.get(FIRST_ALARM);
+  if (!on) { if (cur) await chrome.alarms.clear(FIRST_ALARM); return; }
+  if (!cur) await chrome.alarms.create(FIRST_ALARM, {periodInMinutes: 2, delayInMinutes: 1});
+}
+async function firstNow(trigger) {
+  if (!navHub().url) return {state: 'off', message: '統合ブックのつなぎ先が入っていません'};
+  if ((await store.get('first_enabled')) === false && trigger !== 'manual') return {state: 'off'};
+  if (!(await authLoggedIn())) return {state: 'locked', message: 'OFZA 照合ツールにログインしていないため、一次確認は止めています'};
+  return navigator.locks.request('ofza-first', {ifAvailable: true}, async (lock) => {
+    if (!lock) return {state: 'skipped', message: '前の一次確認がまだ動いています'};
+    const s = await loadSettings();
+    const st = {state: 'running', at: Date.now(), trigger};
+    await store.set('first_status', st);
+    try {
+      const r = await firstRunOnce(s, {progress: (t) => { st.progress = t; store.set('first_status', st); }});
+      const fin = {state: 'done', at: Date.now(), ...r};
+      await store.set('first_status', fin);
+      return fin;
+    } catch (e) {
+      const fin = {state: 'error', at: Date.now(), message: String(e && e.message || e)};
+      await store.set('first_status', fin);
+      return fin;
+    }
+  });
+}
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === FIRST_ALARM) firstNow('alarm'); });
+chrome.runtime.onMessage.addListener((m, sender, reply) => {
+  if (!m || m.target !== 'background') return;
+  if (m.type === 'first-now') { firstNow('manual').then(reply, e => reply({state: 'error', message: String(e && e.message || e)})); return true; }
+  if (m.type === 'first-status') { store.get('first_status').then(x => reply({status: x || null, nav: navLabel(), enabled: !!navHub().url})); return true; }
+});
 
 // 検証用（テストから呼ぶ）
 self.__ofzaBg = {pollOnce, schedule, ensureOffscreen};
@@ -133,7 +172,7 @@ chrome.runtime.onMessageExternal.addListener((m, sender, reply) => {
       const s = await loadSettings();
       return {ok: true, tool: 'ofza', version: chrome.runtime.getManifest().version, fixedMode: !!s.fixed_mode, poll: !!s.poll_enabled, sheet: s.fixed_sheet, spreadsheet: s.fixed_spreadsheet,
         loggedIn: await authLoggedIn(), running: !!(await store.get('fixed_running')) || !!mgrLoop, status: (await store.get('fixed_status')) || null,
-        recordGate: !!s.fixed_record_gate, record: (await store.get('auto_record')) || null};
+        recordGate: !!s.fixed_record_gate, record: (await store.get('auto_record')) || null, first: (await store.get('first_status')) || null};
     }
     // 営業オート管理から：固定モードの対象を統合ブックの「OFZA確認」タブにする（前の設定は fixed_backup に残す）
     if (m.cmd === 'config') {
@@ -159,6 +198,7 @@ chrome.runtime.onMessageExternal.addListener((m, sender, reply) => {
       if (!tabs.length) await chrome.tabs.create({url: APP_URL + '#autorecord', active: false});
       return {ok: true, started: true, at};
     }
+    if (m.cmd === 'firstRun') { firstNow('manual'); return {ok: true, started: true}; }
     if (m.cmd === 'runNow') {
       if (mgrLoop) return {ok: true, already: true};
       const rounds = Math.max(1, Math.min(200, Number(m.maxRounds) || 100));

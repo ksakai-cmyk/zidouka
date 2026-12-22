@@ -44,6 +44,7 @@ const cfg = hub.getSheetByName('設定');
 const cfgSet = (k, v) => { const keys = cfg.getRange(1, 1, cfg.getLastRow(), 1).getValues(); cfg.put(keys.findIndex((r) => r[0] === k) + 1, 2, v); };
 cfgSet('フォーム送信ブックID', FORM_ID); cfgSet('メール送信ブックID', MAIL_ID); cfgSet('HPからInstagramを探す', 'いいえ'); cfgSet('営業お断りの文面を確認する', 'いいえ'); cfgSet('重複を照合する既存ブックID', ''); // 既存ブックの照合は hub のテストで確かめる（ここでは開けるブックがない）
 cfgSet('本文の作り方', 'AI（ツールで作る）'); // ツールで本文を作る流れ（機能は残す）を通しで確かめる
+cfgSet('一次確認（全件ナビ）を使う', 'いいえ'); cfgSet('通しの自動（営業オート）', 'はい'); // 通しの自動（いつか戻すもの）が今も動くかを確かめる。一次確認は hub のテストで
 // 本物と同じく、初期設定で各ツールのブックに「統合ブック」タブを作る
 assert.strictEqual(G.ensureToolTabs_(G.readCfg_()).length, 2);
 let fs1 = fb.getSheetByName('統合ブック'); const ms = mb.getSheetByName('統合ブック');

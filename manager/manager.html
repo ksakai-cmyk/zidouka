@@ -60,6 +60,12 @@
   </div>
 
   <div class="card">
+    <h2>案件管理（一次確認）<button id="btn-first" type="button" style="float:right">一次確認を今すぐ</button></h2>
+    <div id="cases" class="mut">読み込み中…</div>
+    <div class="mut" style="margin-top:4px">「確認済み（有効な営業対象）」は、OFZA照合ツールが全件ナビ（OFZA の写し）で先に確かめて「対応できる」になった会社です。流すのはこの会社だけ。送る直前の OFZA の確認と記載は今までどおりです。送った会社は送付日から1か月で、自動で未対応に戻ります（もう一度一次確認を通ります。送付は自動では始めません）。</div>
+  </div>
+
+  <div class="card">
     <h2>案件ごとの件数 <button id="btn-reload" type="button" style="float:right">読み直す</button></h2>
     <div id="ankens" class="mut">読み込み中…</div>
     <label class="chk" style="margin-top:8px"><input type="checkbox" id="autoRefill">ストック目標を入れた案件で、ストックが目標より少なければ、リスト作成ツールに自動で補充を頼む（30分ごとに確認・同じ案件は6時間あける）</label>

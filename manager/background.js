@@ -121,6 +121,11 @@ async function startJob({ anken, list, count, mode, order }) {
   await log(`統合ブック：${r.result}`);
   // 1件も流れなかったら、ツールは動かさない（「終わりました」と出て何もしていない、を防ぐ）
   if (r.released === 0) return { ok: false, error: '流せる会社が 0件でした：' + r.result };
+  // 通しの自動がオフ（統合ブックの設定）：統合ブックに流すだけ。各ツールには指示を出さない（v2.11。通しの自動は「はい」に戻せばまた使える）
+  if (r.autoPipe === false) {
+    await log('通しの自動はオフなので、各ツールには指示を出していません。OFZA の確認・記載・送付は、各ツールの画面で始めてください');
+    return { ok: true, result: r.result + '（通しの自動はオフ：各ツールの画面で始めてください）' };
+  }
   let job;
   if (running) {
     job = cur;
@@ -174,6 +179,8 @@ async function stopJob() {
 }
 
 let ticking = false;
+let LAST_AUTO = null;   // 統合ブックの「通しの自動（営業オート）」（status で更新）
+async function autoPipeNow() { if (LAST_AUTO === null) { try { LAST_AUTO = (await hub({ action: 'status' })).autoPipe; } catch (e) {} } return LAST_AUTO; }
 async function tick() {
   if (ticking) return;
   ticking = true;
@@ -304,6 +311,13 @@ const PIPE_KEYS = ['ofza', 'form', 'mail'];
 async function tickPipe(job, now) {
   await hubRun(job);
   const st = await hub({ action: 'status' });
+  if (st.autoPipe === false) {
+    // 通しの自動をオフにした：動いていた流れはここで止める（送付シートの行はそのまま。各ツールの画面で続けられる）
+    job.phase = 'done'; job.endedAt = now;
+    await set({ mgr_job: job });
+    await log('通しの自動がオフになったので、営業オートからの指示を止めました（送付シートの行はそのままです。続きは各ツールの画面で）');
+    return;
+  }
   if (st.sheets) job.sheets = Object.assign({}, job.sheets, st.sheets);
   if (st.tabs) job.tabs = st.tabs;
   const work = MGR.workOf(st.ankens, job.anken);
@@ -390,6 +404,7 @@ async function tickSync() {
 async function tickFollowup() {
   const s = (await get('mgr_settings')) || {};
   if (!s.autoFollowup) return;
+  if ((await autoPipeNow()) === false) return;   // 通しの自動がオフのときは、追撃も自動では送らない（「追撃だけ」は画面から）
   const job = await get('mgr_job');
   if (job && job.phase !== 'done') return;
   const last = await get('mgr_followup_at');
@@ -403,6 +418,7 @@ async function tickFollowup() {
 async function tickRefill() {
   const s = (await get('mgr_settings')) || {};
   if (!s.autoRefill) return;
+  if ((await autoPipeNow()) === false) return;
   const last = (await get('mgr_refill_check')) || 0;
   if (Date.now() - last < REFILL_CHECK_MS) return;
   await set({ mgr_refill_check: Date.now() });
@@ -442,7 +458,8 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       for (const k of Object.keys(MGR.TOOLS)) out[k] = { found: found[k], status: found[k] && found[k].enabled ? await tool(k, 'status') : null };
       return { ok: true, tools: out };
     }
-    if (m.type === 'hubStatus') { const st = await hub({ action: 'status' }); if (m.sync) st.synced = await syncTools(st); return st; }
+    if (m.type === 'hubStatus') { const st = await hub({ action: 'status' }); LAST_AUTO = st.autoPipe; if (m.sync) st.synced = await syncTools(st); return st; }
+    if (m.type === 'firstNow') return tool('ofza', 'firstRun');
     if (m.type === 'start') return startJob(m);
     if (m.type === 'hub' && ['addList', 'addAnken', 'import', 'setListTemplate', 'templates', 'setListPrefer'].includes(m.action)) { const b = Object.assign({}, m); delete b.type; return hub(b); }
     if (m.type === 'stop') return stopJob();

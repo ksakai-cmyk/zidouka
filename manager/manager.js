@@ -78,6 +78,7 @@ async function loadHub() {
     if (apply) { $('impMsg').textContent = `「リスト：${list}」の送る手段を「${prefer}」にしました：${detail}`; btn.dataset.ready = ''; btn.textContent = '数える'; loadHub(); }
     else { $('impMsg').textContent = `「リスト：${list}」を「${prefer}」を先に送る形にすると：${detail}。よければもう一度押してください`; btn.dataset.ready = prefer; btn.textContent = `${x.notYet + x.switched}社を切り替える`; }
   }; });
+  renderCases(r);
   const as = r.assign || {};
   $('ankens').innerHTML = (r.stopped ? '<div class="warn">統合ブックの設定タブで「送付を止める（一括停止）」が「はい」になっています</div>' : '') +
     (as.overdue ? `<div class="warn">本文を頼んでいる行のうち、期限を過ぎたものが ${as.overdue.toLocaleString()}件あります（送付シートの「本文の担当」「本文の期限」）</div>` : '') +
@@ -347,4 +348,24 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('dbgMsg').textContent = '保存しました';
   };
   document.getElementById('btn-dbgClear').onclick = async () => { await chrome.storage.local.set({ mgr_debug: [] }); document.getElementById('dbgPre').textContent = ''; document.getElementById('dbgMsg').textContent = '消しました'; };
+});
+
+// 案件管理（v2.11）：案件×リストごとの「確認済み（有効な営業対象）」などの件数
+function renderCases(r) {
+  const c = r.firstCounts || {}, rows = r.cases || [];
+  const auto = r.autoPipe ? '<span class="ok">通しの自動：オン</span>' : '<span class="mut">通しの自動：オフ（統合ブックに流すだけ。確認・記載・送付は各ツールの画面で）</span>';
+  const head = r.first === false ? '<div class="warn">統合ブックの設定で「一次確認（全件ナビ）を使う」が「いいえ」です（一次確認なしで流します）</div>' : '';
+  const n = (x) => Number(x || 0).toLocaleString();
+  $('cases').innerHTML = head + `<div>${auto}　全体：確認済み <b>${n(c.ok)}</b>社・一次確認まだ ${n(c.unchecked)}・確認中 ${n(c.checking)}・1か月待ち ${n(c.wait)}${c.nextBack ? '（次の戻り日 ' + esc(c.nextBack) + '）' : ''}・対応できない ${n(c.ng)}・判定不可 ${n(c.unknown)}</div>` +
+    (rows.length ? `<table><tr><th>案件</th><th>リスト</th><th>会社</th><th>確認済み<br><small>有効な営業対象</small></th><th>一次確認まだ</th><th>確認中</th><th>1か月待ち</th><th>次の戻り日</th><th>対応できない</th><th>判定不可</th><th>流し中</th><th>送付済み</th><th>最後の送付</th><th>次の回</th></tr>` +
+      rows.map((x) => `<tr><td>${esc(x.anken)}</td><td>${esc(x.list)}</td><td>${n(x.total)}</td><td class="ok"><b>${n(x.ok)}</b></td><td>${n(x.unchecked)}</td><td>${n(x.checking)}</td><td>${n(x.wait)}</td><td>${esc(x.nextBack || '')}</td><td>${n(x.ng)}</td><td>${n(x.unknown)}</td><td>${n(x.flowing)}</td><td>${n(x.sent)}</td><td>${esc(x.lastSent || '')}</td><td>${x.nextRound ? n(x.nextRound) + '社' : ''}</td></tr>`).join('') + '</table>' : '<div>まだ会社がありません。</div>');
+}
+document.addEventListener('DOMContentLoaded', () => {
+  const b = document.getElementById('btn-first');
+  if (b) b.addEventListener('click', async () => {
+    b.disabled = true;
+    const x = await send({ type: 'firstNow' }).catch((e) => ({ ok: false, error: e.message }));
+    b.disabled = false;
+    $('cases').insertAdjacentHTML('afterbegin', `<div class="${x && x.ok ? 'ok' : 'warn'}">${x && x.ok ? 'OFZA照合ツールで一次確認を始めました（数分ごとに件数が変わります）' : '一次確認を始められません：' + esc(x && x.error)}</div>`);
+  });
 });

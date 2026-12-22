@@ -207,6 +207,7 @@ const mhead = () => { const m = hub.getSheetByName('マスター'); return m.get
 const mrow = (n) => { const m = hub.getSheetByName('マスター'); const ci = mhead().indexOf('会社名') + 1; for (let r = 2; r <= m.getLastRow(); r++) if (m.cell(r, ci) === n) return r; return 0; };
 const mset = (r, h, v) => hub.getSheetByName('マスター').put(r, mhead().indexOf(h) + 1, v);
 const cfgSet = (k, v) => { const c = hub.getSheetByName('設定'); const keys = c.getRange(1, 1, c.getLastRow(), 1).getValues(); const i = keys.findIndex((r) => r[0] === k); c.put(i + 1, 2, v); };
+cfgSet('一次確認（全件ナビ）を使う', 'いいえ'); // v1.12 までのテストは一次確認なしで確かめる（一次確認は最後のテストで）
 cfgSet('送付タブをリストごとに分ける', 'いいえ'); // ここまでのテストは案件の送り先のタブで確かめる（リストごとのタブは最後のテストで）
 const tokenOf = () => { const c = hub.getSheetByName('設定'); return c.getRange(1, 1, c.getLastRow(), 2).getValues().find((r) => r[0] === '合言葉（ツール連携）')[1]; };
 
@@ -855,6 +856,94 @@ test('流し方の名前（v1.12）：前の名前も同じ意味で受け付け
   assert.strictEqual(E.normMode_('記載済みを送付'), '送付のみ');
   assert.strictEqual(E.normMode_('確認だけ（記載しない）'), '確認だけ（記載しない）');
   assert.strictEqual(E.normMode_('でたらめ'), '');
+});
+test('一次確認（v1.13）：全件ナビで確かめた「対応できる」だけ流す・1か月待ちは戻り日で確かめ直し・送付から1か月で次の回', () => {
+  const post = (o) => JSON.parse(E.doPost({ postData: { contents: JSON.stringify(Object.assign({ token: E.readCfg_()['合言葉（ツール連携）'] }, o)) } }).getContent());
+  cfgSet('一次確認（全件ナビ）を使う', 'はい');
+  const ak = hub.getSheetByName('案件');
+  const ah = ak.getRange(1, 1, 1, ak.getLastColumn()).getValues()[0];
+  const ar = ak.getLastRow() + 1;
+  ak.put(ar, ah.indexOf('案件名') + 1, '一次案件'); if (ah.indexOf('使う手段') >= 0) ak.put(ar, ah.indexOf('使う手段') + 1, ak.cell(2, ah.indexOf('使う手段') + 1));
+  const im = hub.getSheetByName('取込');
+  im.put(1, 2, '一次案件');
+  [['クリニック名・会社名', '電話番号', 'URL'], ['一次OK社', '06-7788-9901', 'https://ichiji-zz1.jp/'], ['一次送付社', '06-7788-9902', 'https://ichiji-zz2.jp/'], ['一次成約社', '06-7788-9903', 'https://ichiji-zz3.jp/'], ['一次保留社', '06-7788-9904', 'https://ichiji-zz4.jp/']]
+    .forEach((r, i) => r.forEach((v, j) => im.put(i + 2, j + 1, v)));
+  const ir = E.run_();
+  ['一次OK社', '一次送付社', '一次成約社', '一次保留社'].forEach((n) => assert.strictEqual((byName(n) || {})['状況'], '未対応', n + '：' + ir));
+  let res = release('一次案件', 4);
+  assert.ok(/0件/.test(res) && /対応できる/.test(res), '一次確認の前は流さない：' + res);
+  // OFZA照合ツールが行を取る（同じ行は30分ほかに渡さない）
+  const t1 = post({ action: 'firstTodo', limit: 10, anken: '一次案件', worker: 'PC1' });
+  assert.strictEqual(t1.items.length, 4, JSON.stringify(t1));
+  assert.strictEqual(byName('一次OK社')['一次確認'], '確認中');
+  const t2 = post({ action: 'firstTodo', limit: 10, anken: '一次案件', worker: 'PC2' });
+  assert.strictEqual(t2.items.length, 0, '2台目には同じ会社を渡さない');
+  const id = (n) => byName(n)['管理ID'];
+  const fr = post({ action: 'firstResult', results: [
+    { id: id('一次OK社'), bm: 'ofza問題なし', reason: 'OFZA に登録あり・記録なし', ofzaId: '17243' },
+    { id: id('一次送付社'), bm: '送付1月以内NG', reason: '1か月以内に送付の記録：備考【MV】「2026/11/30 フォーム送付」' },
+    { id: id('一次成約社'), bm: '成約済みNG', reason: '契約あり' },
+    { id: id('一次保留社'), hold: { reason: '検索を終えられませんでした' } },
+    { id: 'H999999', bm: 'ofza問題なし' } ] });
+  assert.deepStrictEqual([fr.done, fr.hold, fr.skipped], [3, 1, 1], JSON.stringify(fr));
+  assert.strictEqual(byName('一次OK社')['一次確認'], '対応できる');
+  assert.strictEqual(byName('一次送付社')['一次確認'], '1か月待ち');
+  assert.ok(/^2026\/12\/30$/.test(String(byName('一次送付社')['戻り日'])), '戻り日＝記録の日付＋1か月：' + byName('一次送付社')['戻り日']);
+  assert.strictEqual(byName('一次成約社')['一次確認'], '対応できない');
+  assert.strictEqual(byName('一次保留社')['一次確認'], '', '保留は次の回にやり直す');
+  assert.strictEqual(byName('一次OK社')['状況'], '未対応', 'ラベルを付けても状況は変えない');
+  const st = post({ action: 'status' });
+  assert.ok(st.first && st.firstCounts.ok >= 1 && st.firstCounts.wait >= 1, JSON.stringify(st.firstCounts));
+  assert.strictEqual(st.autoPipe, false, '通しの自動は初期値で止めてある');
+  const cs = st.cases.find((x) => x.anken === '一次案件');
+  assert.deepStrictEqual([cs.total, cs.ok, cs.wait, cs.ng, cs.unchecked], [4, 1, 1, 1, 1], JSON.stringify(cs));
+  // 流すのは「対応できる」だけ
+  res = release('一次案件', 4);
+  assert.ok(/1件/.test(res), res);
+  assert.strictEqual(byName('一次OK社')['状況'], 'OFZA待ち');
+  assert.strictEqual(byName('一次送付社')['状況'], '未対応');
+  assert.ok(hub.getSheetByName('案件管理'), '案件管理タブができる');
+  assert.ok(hub.getSheetByName('案件管理').getRange(1, 1, 1, 6).getValues()[0].includes('対応できる（確認済み・有効な営業対象）'));
+  // 1か月待ちの戻り日を過ぎたら、確かめ直しへ
+  mset(mrow('一次送付社'), '戻り日', '2020/01/01'); E.run_();
+  assert.strictEqual(byName('一次送付社')['一次確認'], '', '戻り日を過ぎたらラベルを外して確かめ直す');
+  // 送付済みの会社：送付日から1か月で「次の回」の日が付き、その日が来たら新しい行で未対応に戻す（送付は自動で始めない）
+  const or = mrow('一次成約社');
+  mset(or, '状況', '完了'); mset(or, 'フォーム', '送信済み'); mset(or, 'フォーム日時', '2026/10/05 10:00');
+  E.run_();
+  assert.strictEqual(String(byName('一次成約社')['次の回']), '2026/11/05', '送付日＋1か月：' + byName('一次成約社')['次の回']);
+  mset(or, '次の回', '2020/01/01'); const before = master().length; E.run_();
+  assert.strictEqual(master().length, before + 1, '次の回の行が増える');
+  assert.ok(/^→ H\d{6}$/.test(byName('一次成約社')['次の回']), byName('一次成約社')['次の回']);
+  const nw = master().filter((r) => r['会社名'] === '一次成約社').find((r) => r['状況'] === '未対応');
+  assert.ok(nw && nw['一次確認'] === '' && /次の回/.test(nw['理由・メモ']), '新しい行は未対応・一次確認まだ');
+  const nRows = master().length; E.run_();
+  assert.strictEqual(master().length, nRows, '次の回は1回だけ作る');
+  cfgSet('一次確認（全件ナビ）を使う', 'いいえ');
+});
+test('既存の送付シートの送信日時（v1.13）：1か月以内なら1か月待ち・前なら送ってよい・日時なしは対応できない', () => {
+  cfgSet('一次確認（全件ナビ）を使う', 'はい');
+  const old = E.__books['OLDBOOK_000000000000000000000000000'];
+  const os = old.insertSheet('一括送信');
+  ['会社名', 'HP', '電話番号', '送信日時'].forEach((h, i) => os.put(1, i + 1, h));
+  const near = new Date(Date.now() - 5 * 86400000), far = new Date(Date.now() - 70 * 86400000);
+  const ymd = (d) => d.getFullYear() + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + String(d.getDate()).padStart(2, '0') + ' 10:00';
+  [['既存近い社', 'https://kizon-near.jp/', '06-5555-0001', ymd(near)], ['既存古い社', 'https://kizon-far.jp/', '06-5555-0002', ymd(far)], ['既存日なし社', 'https://kizon-nodate.jp/', '06-5555-0003', '']]
+    .forEach((r, i) => r.forEach((v, j) => os.put(i + 2, j + 1, v)));
+  E.PropertiesService.getScriptProperties().deleteProperty('existIndex');
+  const im = hub.getSheetByName('取込');
+  im.put(1, 2, '一次案件');
+  [['クリニック名・会社名', '電話番号', 'URL'], ['既存近い社', '06-5555-0001', 'https://kizon-near.jp/'], ['既存古い社', '06-5555-0002', 'https://kizon-far.jp/'], ['既存日なし社', '06-5555-0003', 'https://kizon-nodate.jp/']]
+    .forEach((r, i) => r.forEach((v, j) => im.put(i + 2, j + 1, v)));
+  E.run_();
+  ['既存近い社', '既存古い社', '既存日なし社'].forEach((n) => mset(mrow(n), '一次確認', '対応できる'));
+  E.run_(); E.run_();
+  assert.strictEqual(byName('既存近い社')['一次確認'], '1か月待ち', byName('既存近い社')['一次確認メモ']);
+  assert.ok(byName('既存近い社')['戻り日'], '戻り日が付く');
+  assert.strictEqual(byName('既存古い社')['一次確認'], '対応できる', '1か月より前の送付なら送ってよい');
+  assert.ok(/か月以上前/.test(byName('既存古い社')['一次確認メモ']));
+  assert.strictEqual(byName('既存日なし社')['一次確認'], '対応できない', '日時が読めないものは推測で埋めない');
+  cfgSet('一次確認（全件ナビ）を使う', 'いいえ');
 });
 console.log(`\n${pass} 件 OK / ${fail} 件 NG`);
 process.exit(fail ? 1 : 0);

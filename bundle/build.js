@@ -48,6 +48,7 @@ for (const t of TOOLS) {
     const cfg = { hubUrl: LOCAL.hubUrl, hubToken: LOCAL.hubToken };
     if (t.key === 'manager') fs.writeFileSync(path.join(dst, 'config.js'), `// 統合ブックのつなぎ先（配る zip にだけ入れています）\nself.MGR_CONFIG = ${JSON.stringify(cfg)};\n`);
     if (t.key === 'list') fs.writeFileSync(path.join(dst, 'hub-config.js'), `// 統合ブックのつなぎ先（配る zip にだけ入れています）\nself.LS_HUB = ${JSON.stringify(cfg)};\n`);
+    if (t.key === 'ofza') fs.writeFileSync(path.join(dst, 'hub-config.js'), `// 統合ブックのつなぎ先（配る zip にだけ入れています）\nself.OFZA_HUB = ${JSON.stringify(cfg)};\n`);
   }
   // 営業オートの中のメール送信は、統合専用のメール送付ブックにつなぐ（個別のツールは今までの管理シートのまま）
   if (t.key === 'mail' && LOCAL.mailGasUrl && LOCAL.mailToken) {
