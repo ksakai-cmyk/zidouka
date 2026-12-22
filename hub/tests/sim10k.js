@@ -75,11 +75,14 @@ const cfgSh = hub.getSheetByName('設定');
 const cfgSet = (k, v) => { const keys = cfgSh.getRange(1, 1, cfgSh.getLastRow(), 1).getValues(); const i = keys.findIndex((r) => r[0] === k); assert.ok(i >= 0, k); cfgSh.put(i + 1, 2, v); };
 cfgSet('フォーム送信ブックID', FORM_ID); cfgSet('メール送信ブックID', MAIL_ID); cfgSet('重複を照合する既存ブックID', ''); // 既存ブックの照合は run.js・review-cases.js で確かめる（ここでは開けるブックがない）
 G.ensureToolTabs_(G.readCfg_());
-const fs1 = fb.getSheetByName('統合ブック'), ms = mb.getSheetByName('統合ブック');
+// 送付ブックのタブ（統合ブック＋リストごとのタブ）
+const formTabs = () => fb.getSheets().filter((x) => x.name !== '送信リスト 雛形');
+const mailTabs = () => mb.getSheets().filter((x) => x.name !== '全ジャンル');
 
 /* ---------------- 1万件のリスト（重複・連絡先なし・お断り表記などを混ぜる） ---------------- */
 const truth = {}; // 会社名 → 生成したときの性質
-const rows = [['会社名', '電話番号', 'メールアドレス', '問い合わせURL', '問い合わせの種類', 'Instagram', 'URL', '営業お断り表記(参考)']];
+const rows = [['会社名', '電話番号', 'メールアドレス', '問い合わせURL', '問い合わせの種類', 'Instagram', 'URL', '営業お断り表記(参考)', 'リスト']];
+const LISTS = ['', '歯科', '皮膚科', '眼科']; // リストごとのタブ（v1.12）を試す。空＝リストなし（案件の送り先のタブ）
 let dupPlanned = 0;
 const base = [];
 for (let i = 1; i <= N; i++) {
@@ -87,7 +90,7 @@ for (let i = 1; i <= N; i++) {
     const b = base[Math.floor(rnd() * base.length)];
     const how = pick([['phone', 0.4], ['url', 0.4], ['ig', 0.2]]);
     if ((how === 'ig' && !b.ig) || (how === 'url' && (!b.url || b.ig === b.url))) { i--; continue; }
-    rows.push(['重複' + i + '社', how === 'phone' ? b.phone : '03-9' + String(i).padStart(7, '0'), '', '', '', how === 'ig' ? b.ig : '', how === 'url' ? b.url : `https://dup${i}.example.jp/`, '']);
+    rows.push(['重複' + i + '社', how === 'phone' ? b.phone : '03-9' + String(i).padStart(7, '0'), '', '', '', how === 'ig' ? b.ig : '', how === 'url' ? b.url : `https://dup${i}.example.jp/`, '', LISTS[i % 4]]);
     dupPlanned++;
     continue;
   }
@@ -106,7 +109,7 @@ for (let i = 1; i <= N; i++) {
   }
   truth[c.name] = c;
   base.push(c);
-  rows.push([c.name, c.phone, c.mail || '', c.contactUrl, c.contactType, c.ig || '', c.url, c.refusal ? '営業お断り' : '']);
+  rows.push([c.name, c.phone, c.mail || '', c.contactUrl, c.contactType, c.ig || '', c.url, c.refusal ? '営業お断り' : '', LISTS[i % 4]]);
 }
 
 /* ---------------- 各ツールのまね ---------------- */
@@ -131,6 +134,7 @@ function ofzaTool() {
 const FORM_PER_RUN = 80;
 function formTool() {
   let k = 0;
+  for (const fs1 of formTabs()) {
   for (let r = 2; r <= fs1.getLastRow() && k < FORM_PER_RUN; r++) {
     if (!fs1.cell(r, 1)) continue;
     if (fs1.cell(r, 7) === '送信待ち') { if (fs1.cell(r, 6) !== true) { fs1.put(r, 5, BODY); fs1.put(r, 6, true); k++; } continue; } // 本文だけ作る
@@ -140,11 +144,13 @@ function formTool() {
     fs1.put(r, 5, BODY); fs1.put(r, 6, true); fs1.put(r, 7, st); fs1.put(r, 8, new VDate());
     k++;
   }
+  }
   return k;
 }
 // 一括送信ツール：10分で 300通ほど。追撃モードも
 function mailTool() {
-  let k = 0;
+  let k = 0, f = 0;
+  for (const ms of mailTabs()) {
   for (let r = 3; r <= ms.getLastRow() && k < 300; r++) {
     if (!ms.cell(r, 1) || ms.cell(r, 10) || ms.cell(r, 12)) continue;
     if (ms.cell(r, 9) !== '承認') { if (!ms.cell(r, 8)) { ms.put(r, 7, '件名'); ms.put(r, 8, BODY); k++; } continue; } // 承認なし＝本文だけ作る
@@ -152,7 +158,6 @@ function mailTool() {
     k++;
   }
   // 追撃：N列の式が「未返信」になる日を過ぎて、O/P がある行（返信は 15% と想定）
-  let f = 0;
   for (let r = 3; r <= ms.getLastRow(); r++) {
     const n = String(ms.cell(r, 14) || '');
     const m = n.match(/DATE\((\d+),(\d+),(\d+)\)/);
@@ -160,6 +165,7 @@ function mailTool() {
     if (vnow < Date.UTC(+m[1], +m[2] - 1, +m[3]) - 9 * 3600000) continue;
     if (rnd() < 0.15) { ms.put(r, 14, '返信あり'); continue; }
     ms.put(r, 17, '済み'); f++;
+  }
   }
   return k + f;
 }
@@ -202,6 +208,10 @@ function oneRun(label) {
   const r = oneRun('取込' + (i + 1));
   console.log(`取込 ${i + 1}：${r.msg.slice(0, 120)}（Apps Script の時間 ${(r.ms / 1000).toFixed(1)} 秒）`);
 });
+// リストごとのタブを試す：取り込んだ会社に、リスト（歯科・皮膚科・眼科・なし）を付ける（管理ツールから「リスト：名前」に入れたのと同じ）
+{ const m = hub.getSheetByName('マスター'); const h = m.getRange(1, 1, 1, m.getLastColumn()).getValues()[0]; const cn = h.indexOf('会社名') + 1, cl = h.indexOf('リスト') + 1;
+  const byName = {}; rows.slice(1).forEach((x) => { byName[x[0]] = x[8]; });
+  for (let r = 2; r <= m.getLastRow(); r++) { const n = m.cell(r, cn); if (n in byName) m.put(r, cl, byName[n]); } }
 // 全部を一括で流す
 const dash = hub.getSheetByName('ダッシュボード');
 dash.put(3, 2, 'すべて'); dash.put(4, 2, N); dash.put(5, 2, 'OFZA〜送付まで（一括）'); dash.put(6, 2, true);
@@ -232,6 +242,7 @@ const byState = {}; M.forEach((r) => { byState[r['状況']] = (byState[r['状況
 const why = {}; M.filter((r) => /要確認|OFZA待ち|送付中/.test(r['状況'])).forEach((r) => { const k = r['状況'] + '｜' + String(r['理由・メモ']).replace(/[0-9０-９]+/g, '#').replace(/（.*$/, '').slice(0, 60); why[k] = (why[k] || 0) + 1; });
 const fu = {}; M.forEach((r) => { if (r['追撃']) fu[r['追撃']] = (fu[r['追撃']] || 0) + 1; });
 console.log('\n==== 結果 ====');
+console.log('送付ブックのタブ', 'フォーム：' + formTabs().map((x) => x.name).join('・'), '／メール：' + mailTabs().map((x) => x.name).join('・'));
 console.log('マスターの行数', M.length, '（取込', N, '件・作った重複', dupPlanned, '件）');
 console.log('状況', byState);
 console.log('止まっている理由', why);
@@ -243,7 +254,8 @@ console.log('回数', runs.length, '回・かかった日数', ((vnow - Date.UTC
 // 守るべきこと
 const errs = [];
 const count = (sh, col, first) => { const c = {}; for (let r = first; r <= sh.getLastRow(); r++) { const v = sh.cell(r, col); if (v) c[v] = (c[v] || 0) + 1; } return c; };
-const fcount = count(fs1, 13, 2), mcount = count(ms, 19, 3);
+const merge = (a) => a.reduce((o, c) => { Object.entries(c).forEach(([k, v]) => { o[k] = (o[k] || 0) + v; }); return o; }, {});
+const fcount = merge(formTabs().map((x) => count(x, 13, 2))), mcount = merge(mailTabs().map((x) => count(x, 19, 3)));
 Object.entries(fcount).forEach(([k, v]) => { if (v > 1) errs.push('フォームに2回配った：' + k); });
 Object.entries(mcount).forEach(([k, v]) => { if (v > 1) errs.push('メールに2回配った：' + k); });
 M.forEach((r) => {
@@ -256,8 +268,8 @@ M.forEach((r) => {
 });
 // OFZA に記載していない会社に送っていないか（フォームの G に結果がある行・メールの J 済みの行）
 let sentUnrec = 0;
-for (let r = 2; r <= fs1.getLastRow(); r++) { const v = fs1.cell(r, 7); if (v && v !== '送信待ち' && !recorded[String(fs1.cell(r, 13)).replace(/#DM$/, '')]) sentUnrec++; }
-for (let r = 3; r <= ms.getLastRow(); r++) { if ((ms.cell(r, 10) || ms.cell(r, 12)) && !recorded[ms.cell(r, 19)]) sentUnrec++; }
+for (const fs1 of formTabs()) for (let r = 2; r <= fs1.getLastRow(); r++) { const v = fs1.cell(r, 7); if (v && v !== '送信待ち' && !recorded[String(fs1.cell(r, 13)).replace(/#DM$/, '')]) sentUnrec++; }
+for (const ms of mailTabs()) for (let r = 3; r <= ms.getLastRow(); r++) { if ((ms.cell(r, 10) || ms.cell(r, 12)) && !recorded[ms.cell(r, 19)]) sentUnrec++; }
 if (sentUnrec) errs.push('OFZA に記載していない会社に送った：' + sentUnrec + '件');
 console.log('OFZA に記載できず止めた', recordFailed, '件');
 const dsh = hub.getSheetByName('重複・除外');

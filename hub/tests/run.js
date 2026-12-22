@@ -207,6 +207,7 @@ const mhead = () => { const m = hub.getSheetByName('マスター'); return m.get
 const mrow = (n) => { const m = hub.getSheetByName('マスター'); const ci = mhead().indexOf('会社名') + 1; for (let r = 2; r <= m.getLastRow(); r++) if (m.cell(r, ci) === n) return r; return 0; };
 const mset = (r, h, v) => hub.getSheetByName('マスター').put(r, mhead().indexOf(h) + 1, v);
 const cfgSet = (k, v) => { const c = hub.getSheetByName('設定'); const keys = c.getRange(1, 1, c.getLastRow(), 1).getValues(); const i = keys.findIndex((r) => r[0] === k); c.put(i + 1, 2, v); };
+cfgSet('送付タブをリストごとに分ける', 'いいえ'); // ここまでのテストは案件の送り先のタブで確かめる（リストごとのタブは最後のテストで）
 const tokenOf = () => { const c = hub.getSheetByName('設定'); return c.getRange(1, 1, c.getLastRow(), 2).getValues().find((r) => r[0] === '合言葉（ツール連携）')[1]; };
 
 test('取込：重複とリストの除外を外して、案件と管理IDを付ける', () => {
@@ -814,6 +815,46 @@ test('雛形：リスト → 案件 → 既定の順で選び、本文がまだ�
   assert.strictEqual(E.composeMode_({}, ''), 'AI（まとめて作る）', '本文の作り方の初期値は AI（まとめて作る）');
   cfgSet('本文の作り方', 'AI（ツールで作る）'); E.run_();
   const s2 = find(fs1, byName('雛形S社')['管理ID'], 13); assert.strictEqual(fs1.cell(s2, tc), '美容B', 'ツールで作る設定に戻しても書いた名前は残る（機能は残す）');
+});
+test('送付タブ：リストごとに分ける（はい）と、リスト名のタブを作って配る。前に配った会社はタブを変えない・手段の切り替え（v1.12）', () => {
+  cfgSet('送付タブをリストごとに分ける', 'はい'); cfgSet('本文の作り方', 'AI（まとめて作る）');
+  E.importRecords_([{ '会社名': 'タブ1社', 'HP': 'https://tab1.example.jp/', '問い合わせURL': 'https://tab1.example.jp/c/', '問い合わせの種類': 'フォーム', '電話番号': '03-7474-0001', 'メールアドレス': 'a@tab1.example.jp', 'リスト': 'クリニックA' },
+    { '会社名': 'タブ2社', 'HP': 'https://tab2.example.jp/', '問い合わせURL': 'https://tab2.example.jp/c/', '問い合わせの種類': 'フォーム', '電話番号': '03-7474-0002', 'メールアドレス': 'b@tab2.example.jp', 'リスト': 'クリニックA' }], '全ジャンル');
+  E.run_();
+  const mt0 = E.masterTable_(); mt0.rows.filter((r) => /^タブ[12]社$/.test(r.get('会社名'))).forEach((r) => { r.set('状況', 'OFZA待ち'); r.set('流し方', '準備まで'); }); mt0.flush();
+  E.run_();
+  ['タブ1社', 'タブ2社'].forEach((n) => { const o = ofzaRowOf(byName(n)['管理ID']); ofza.put(o, colIndex('BM'), 'ofza問題なし'); ofza.put(o, colIndex('AH'), new Date()); });
+  E.run_();
+  const tab = fb.getSheetByName('クリニックA');
+  assert.ok(tab, 'フォーム送信ブックにリスト名のタブができる');
+  assert.ok(find(tab, byName('タブ1社')['管理ID'], 13) > 0, 'リストのタブに配る');
+  assert.strictEqual(byName('タブ1社')['送付タブ'], 'クリニックA');
+  // 本文は AI 待ち：営業オートは作らない。メールに切り替える（まず数えるだけ）
+  const post = (o) => JSON.parse(E.doPost({ postData: { contents: JSON.stringify(Object.assign({ token: E.readCfg_()['合言葉（ツール連携）'] }, o)) } }).getContent());
+  const pv = post({ action: 'setListPrefer', list: 'クリニックA', prefer: 'メール' });
+  assert.strictEqual(pv.switched, 2, JSON.stringify(pv));
+  assert.ok(['配布済み', '送信待ち'].includes(byName('タブ1社')['フォーム']), '数えるだけでは変えない');
+  const ap = post({ action: 'setListPrefer', list: 'クリニックA', prefer: 'メール', apply: true });
+  assert.strictEqual(ap.switched, 2);
+  assert.ok(/^メール→/.test(byName('タブ1社')['送る手段']));
+  const fr = find(tab, byName('タブ1社')['管理ID'], 13);
+  assert.ok(/^中止/.test(tab.cell(fr, 7)), 'フォームの行は中止にして送らない：' + tab.cell(fr, 7));
+  E.run_();
+  assert.strictEqual(byName('タブ1社')['フォーム'], '予定', '中止にしたフォームの行は読まない（送れなかったときの次の手段として残る）');
+  assert.ok(['配布済み', '送信待ち'].includes(byName('タブ1社')['メール']), 'メールに配る：' + byName('タブ1社')['メール']);
+  const mtab = mb.getSheetByName('クリニックA');
+  assert.ok(mtab, 'メールのブックにもリスト名のタブ');
+  // 設定を「いいえ」に戻しても、配った会社のタブは変わらない
+  cfgSet('送付タブをリストごとに分ける', 'いいえ'); E.run_();
+  assert.strictEqual(byName('タブ1社')['送付タブ'], 'クリニックA');
+});
+test('流し方の名前（v1.12）：前の名前も同じ意味で受け付ける・確認だけは本文まで流す扱い', () => {
+  assert.strictEqual(E.normMode_('OFZA〜送付まで（一括）'), E.MODES[0]);
+  assert.strictEqual(E.normMode_('準備済みを送付'), '記載・送付のみ（本文済みの会社・実際に送ります）');
+  assert.strictEqual(E.normMode_('OFZAに記載のみ（送付は待つ）'), '記載のみ（本文済みの会社・送付しない）');
+  assert.strictEqual(E.normMode_('記載済みを送付'), '送付のみ');
+  assert.strictEqual(E.normMode_('確認だけ（記載しない）'), '確認だけ（記載しない）');
+  assert.strictEqual(E.normMode_('でたらめ'), '');
 });
 console.log(`\n${pass} 件 OK / ${fail} 件 NG`);
 process.exit(fail ? 1 : 0);

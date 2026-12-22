@@ -132,8 +132,15 @@ var MGR = (function () {
   }
 
   // 統合ブックの流し方（統合ブックの MODES と同じ文字）
-  const MODES = ['OFZA〜送付まで（一括）', 'OFZA〜本文作成まで（送付は待つ）', '準備済みを送付', 'OFZAに記載のみ（送付は待つ）', '記載済みを送付'];
-  const KIND = { [MODES[0]]: 'all', [MODES[1]]: 'prep', [MODES[2]]: 'send', [MODES[3]]: 'record', [MODES[4]]: 'sendonly' };
+  // 画面に出す順（工程「確認→本文→記載→送付」のどこからどこまでか）。追撃だけは統合ブックには送らず、管理ツールが追撃を始める
+  const MODES = ['全部まとめて（確認→本文→記載→送付）', '確認だけ（記載しない）', '確認→本文まで（記載・送付しない）', '記載のみ（本文済みの会社・送付しない）', '記載・送付のみ（本文済みの会社・実際に送ります）', '送付のみ', '追撃だけ（未返信の会社にメール）'];
+  const KIND = { [MODES[0]]: 'all', [MODES[1]]: 'check', [MODES[2]]: 'prep', [MODES[3]]: 'record', [MODES[4]]: 'send', [MODES[5]]: 'sendonly', [MODES[6]]: 'followup' };
+  // 前の名前（実行中の指示・古い画面）も同じ意味に読む
+  const OLD_MODES = { 'OFZA〜送付まで（一括）': MODES[0], 'OFZA〜本文作成まで（送付は待つ）': MODES[2], '準備済みを送付': MODES[4], 'OFZAに記載のみ（送付は待つ）': MODES[3], '記載済みを送付': MODES[5] };
+  const normMode = (m) => (KIND[m] ? m : OLD_MODES[m] || '');
+  // 動く工程（図に色を付ける）と、実際に送るか
+  const STEPS_OF = { all: ['確認', '本文', '記載', '送付'], check: ['確認'], prep: ['確認', '本文'], record: ['記載'], send: ['記載', '送付'], sendonly: ['送付'], followup: ['追撃'] };
+  const SENDS = { all: true, send: true, sendonly: true, followup: true };
   const ORDERS = ['古い順', '新しい順'];
   const CMD_LABEL = { composeThenSend: '本文作成 → 送信', both: '本文作成 → 送付', compose: '本文作成', send: '送信', dm: 'Instagram DM（入力のみ・送信は人が押す）', followup: '追撃メールの送付', record: 'OFZA への送付の記載', runNow: 'OFZA 照合' };
 
@@ -191,7 +198,7 @@ var MGR = (function () {
 
   // ---- 並行に進める（v2.8）：全員の確認を待たず、空いたツールから、その時できる仕事をする ----
   // 流し方 → やる仕事（OFZA の確認は、確認中の会社がいれば常にする）
-  const WANTS = { all: { compose: 1, record: 1, send: 1 }, prep: { compose: 1 }, send: { record: 1, send: 1 }, record: { record: 1 }, sendonly: { send: 1 } };
+  const WANTS = { all: { compose: 1, record: 1, send: 1 }, check: {}, prep: { compose: 1 }, send: { record: 1, send: 1 }, record: { record: 1 }, sendonly: { send: 1 } };
   function mergeWants(a, b) { const o = Object.assign({}, a || {}); Object.keys(b || {}).forEach((k) => { if (b[k]) o[k] = 1; }); return o; }
   // 統合ブックの件数（案件ごと）から、仕事の残り
   function workOf(ankens, anken) {
@@ -220,7 +227,8 @@ var MGR = (function () {
     const w = job.wants || {};
     const out = [];
     const pick = (tool, cmd, sheet, extra) => { const key = tool + ':' + cmd; if (STUCK_KEY[key] && isStuck(job, key, work)) return false; out.push(Object.assign({ tool, cmd, sheet, key }, extra || {})); return true; };
-    const sheet = (k) => ((job.sheets || {})[k] || [])[0] || '統合ブック';
+    // 仕事のあるタブ（リストごとのタブ）を先に。統合ブックが古くてタブの数がなければ、案件の送り先
+    const sheet = (k, kind) => { const t = (job.tabs || {})[k] || {}; const hit = Object.keys(t).find((n) => (t[n][kind || 'send'] || 0) > 0); return hit || ((job.sheets || {})[k] || [])[0] || '統合ブック'; };
     if (!busy.ofza) {
       const canCheck = work.waiting > 0 && !isStuck(job, 'ofza:runNow', work);
       const canRecord = w.record && work.recordable > 0 && !isStuck(job, 'ofza:record', work);
@@ -229,13 +237,13 @@ var MGR = (function () {
       else if (canCheck) pick('ofza', 'runNow', '', { maxRounds: canRecord ? 1 : 100 });
     }
     if (!busy.form) {
-      if (w.compose && !job.noCompose && work.composeForm + work.composeDm > 0 && pick('form', 'compose', sheet('form'))) { /* 本文作成 */ }
-      else if (w.send && work.sendForm > 0 && pick('form', 'send', sheet('form'))) { /* 送信 */ }
-      else if (w.send && work.sendDm > 0 && now - (job.dmAt || 0) > 30 * 60000) out.push({ tool: 'form', cmd: 'dm', sheet: sheet('dm'), key: 'form:dm', noWait: true });
+      if (w.compose && !job.noCompose && work.composeForm + work.composeDm > 0 && pick('form', 'compose', sheet('form', 'compose'))) { /* 本文作成 */ }
+      else if (w.send && work.sendForm > 0 && pick('form', 'send', sheet('form', 'send'))) { /* 送信 */ }
+      else if (w.send && work.sendDm > 0 && now - (job.dmAt || 0) > 30 * 60000) out.push({ tool: 'form', cmd: 'dm', sheet: sheet('dm', 'send'), key: 'form:dm', noWait: true });
     }
     if (!busy.mail) {
-      if (w.compose && !job.noCompose && work.composeMail > 0 && pick('mail', 'compose', sheet('mail'))) { /* 本文作成 */ }
-      else if (w.send && work.sendMail > 0) pick('mail', 'send', sheet('mail'));
+      if (w.compose && !job.noCompose && work.composeMail > 0 && pick('mail', 'compose', sheet('mail', 'compose'))) { /* 本文作成 */ }
+      else if (w.send && work.sendMail > 0) pick('mail', 'send', sheet('mail', 'send'));
     }
     return out;
   }
@@ -269,6 +277,6 @@ var MGR = (function () {
     return list[0] || null;
   }
 
-  return { guessAll, wantChannel, PREFERS, guessPrefer, WANTS, mergeWants, workOf, toolBusy, planPipe, pendingWork, countFor, STUCK_KEY, FIELDS, guessField, applyMapping, checkMapping, TOOLS, MODES, KIND, ORDERS, stalled, CMD_LABEL, buildSteps, followupSteps, followupTime, stepDone, sumOf, refillTarget, cmpVer, pickTools, parseTable };
+  return { guessAll, wantChannel, PREFERS, guessPrefer, WANTS, mergeWants, workOf, toolBusy, planPipe, pendingWork, countFor, STUCK_KEY, FIELDS, guessField, applyMapping, checkMapping, TOOLS, MODES, KIND, OLD_MODES, normMode, STEPS_OF, SENDS, ORDERS, stalled, CMD_LABEL, buildSteps, followupSteps, followupTime, stepDone, sumOf, refillTarget, cmpVer, pickTools, parseTable };
 })();
 if (typeof module !== 'undefined') module.exports = MGR;

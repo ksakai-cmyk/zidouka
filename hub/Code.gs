@@ -14,7 +14,7 @@
  *  - 「送付を止める」を「はい」にすると、配る処理だけをすぐ止める（結果の回収は続ける）
  *  - 1日の配布上限、1回の処理件数、1回の実行時間（4分半）で打ち切り、続きは次の回にする
  */
-var HUB_VERSION = '1.11.0';
+var HUB_VERSION = '1.12.0';
 
 var SH = { tpl: '雛形', listTpl: 'リストの雛形', dash: 'ダッシュボード', master: 'マスター', imp: '取込', dup: '重複・除外', ofza: 'OFZA確認', anken: '案件', cfg: '設定', log: '実行ログ', exist: '既存送付の索引' };
 // リストのタブ：名前が「リスト：」で始まるタブに、リストを見出しごと貼る（例：リスト：美容 / リスト：飲食）
@@ -26,7 +26,7 @@ var DUP_HEADERS = ['日時', '案件', '会社名', '電話番号', 'HP', 'Insta
 // マスターの見出し（並びは初期設定で作るもの。処理は見出しの名前で列を探すので、列を足しても動く）
 var MASTER_HEADERS = ['管理ID', '取込日', '案件', '会社名', '法人名', '種類', '電話番号', 'HP', 'メールアドレス', '問い合わせURL', '問い合わせの種類',
   'Instagram', '所在地', 'リスト判定', '営業お断り', 'OFZA確認', 'OFZA照合メモ', 'OFZA確認日時', 'OFZA記載完了',
-  '手動指定', '状況', '流し方', '送る手段', '理由・メモ', 'フォーム', 'フォーム日時', 'メール', 'メール日時', 'DM', 'DM日時', '最終更新', '追撃予定日', '追撃', 'OFZA確認し直し', 'リスト', '段階', '希望の手段'];
+  '手動指定', '状況', '流し方', '送る手段', '理由・メモ', 'フォーム', 'フォーム日時', 'メール', 'メール日時', 'DM', 'DM日時', '最終更新', '追撃予定日', '追撃', 'OFZA確認し直し', 'リスト', '段階', '希望の手段', '送付タブ'];
 
 // 手段 → マスターの列
 var CH = {
@@ -51,6 +51,7 @@ var CFG_DEFAULTS = [
   ['ストック目標', '', '案件ごとに貯めておきたい件数（案件タブの「ストック目標」が空のとき）。空欄なら上限なし（不足件数は出さず、自動の補充もしません）'],
   ['OFZA確認の有効日数', 3, '照合からこの日数を過ぎた行は、配る前に OFZA で確認し直します'],
   ['本文の作り方', 'AI（まとめて作る）', '「AI（まとめて作る）」＝ツールは本文を作らずに待ち、AI が送付シートの「確認のみ（本文未対応）」の行に、行の「雛形」列の雛形で件名・本文をまとめて入れます（入れ方は「AIの本文作成の手順」）。「AI（ツールで作る）」＝各ツールが1社ずつ本文を作ります。「人に頼む」＝ツールは本文を作らず、送付シートの「本文の担当」「本文の期限」を埋めて待ちます（担当が本文を書いて F列にチェックすると「記載前」に移ります）。案件タブの「本文の作り方」が優先'],
+  ['送付タブをリストごとに分ける', 'はい', '「はい」＝フォーム・メールの送付ブックに、リストの名前のタブを作って、そのリストの会社を入れます（1つのリスト＝1つのタブ＝1つの雛形）。リストのない会社と「いいえ」のときは、案件タブの「フォーム送信タブ」などの送り先（なければこの設定タブの送り先）に入れます。一度配った会社は、あとで設定を変えても同じタブのまま'],
   ['既定の雛形', 'これまでの雛形（酒井A）', 'リストにも案件にも雛形を選んでいないときに使う雛形の名前（「雛形」タブの雛形名）。空なら本文を作らずに待ちます'],
   ['本文の担当', '', '「人に頼む」ときに、担当が空の行へ入れる名前（案件タブの「本文の担当」が優先）'],
   ['本文の期限（営業日）', 2, '「人に頼む」ときの期限。流した日から、土日祝を除いて何営業日後か'],
@@ -299,7 +300,11 @@ var RESULT_NG = ['フォームなし', '要手動', '送信失敗', 'スキッ�
 var RESULT_HOLD = ['重複'];
 var PENDING = ['予定', '配布済み', '送付待ち', '処理中', '送信中', '未送信', ''];
 var HOLD = '送信待ち';            // 「OFZA〜本文作成まで」で流した行。本文は作るが、送らずに待つ（フォーム送信ツールの G 列）
-var MODES = ['OFZA〜送付まで（一括）', 'OFZA〜本文作成まで（送付は待つ）', '準備済みを送付', 'OFZAに記載のみ（送付は待つ）', '記載済みを送付'];
+// 流し方（v1.12 で名前を「工程のどこからどこまでか」が分かる形に変えた。並びの意味は前と同じ。5 は新しく足した「確認だけ」）
+var MODES = ['全部まとめて（確認→本文→記載→送付）', '確認→本文まで（記載・送付しない）', '記載・送付のみ（本文済みの会社・実際に送ります）', '記載のみ（本文済みの会社・送付しない）', '送付のみ', '確認だけ（記載しない）'];
+var OLD_MODES = ['OFZA〜送付まで（一括）', 'OFZA〜本文作成まで（送付は待つ）', '準備済みを送付', 'OFZAに記載のみ（送付は待つ）', '記載済みを送付'];
+// 前の名前（ダッシュボードに残った値・古い管理ツール）も同じ意味で受け付ける
+function normMode_(m) { m = String(m || '').trim(); var i = OLD_MODES.indexOf(m); return i >= 0 ? MODES[i] : MODES.indexOf(m) >= 0 ? m : ''; }
 var ORDERS = ['古い順', '新しい順'];
 // 流し方 → どう流すか
 function releaseByMode_(mt, ctx, mode, anken, n, list, order) {
@@ -307,7 +312,7 @@ function releaseByMode_(mt, ctx, mode, anken, n, list, order) {
   if (mode === MODES[2]) return releasePrepared_(mt, ctx, anken, n, list, order);
   if (mode === MODES[3]) return markForRecord_(mt, anken, n, list, order);
   if (mode === MODES[4]) return sendRecorded_(mt, ctx, anken, n, list, order);
-  return releaseStock_(mt, anken, n, mode === MODES[1] ? '準備まで' : '送付まで', list, order);
+  return releaseStock_(mt, anken, n, mode === MODES[1] || mode === MODES[5] ? '準備まで' : '送付まで', list, order);
 }
 // 並べる順（新しい順＝管理ID の大きい順）
 function ordered_(rows, order) {
@@ -360,6 +365,7 @@ function holdStaleRecorded_(r, cfg) {
   r.set('理由・メモ', 'OFZA に記載済みですが、確認から ' + num_(cfg && cfg['OFZA確認の有効日数'], 3) + '日を過ぎたので送っていません。OFZA を見て、送ってよければ手動指定で流し直してください');
   r.set('最終更新', new Date());
 }
+var CANCEL_WORD = '中止';
 function isPending_(v) { v = String(v == null ? '' : v).trim(); return PENDING.indexOf(v) >= 0 || v.indexOf(HOLD) === 0; }
 var STOP_WORD = '営業禁止';
 
@@ -895,7 +901,7 @@ function releaseFromDash_(mt, ctx) {
   if (!d || d.getRange(DASH.go).getValue() !== true) return '';
   var anken = String(d.getRange(DASH.anken).getDisplayValue() || '').trim() || 'すべて';
   var n = Math.floor(num_(d.getRange(DASH.count).getValue(), 0));
-  var mode = String(d.getRange(DASH.mode).getDisplayValue() || '').trim() || MODES[0];
+  var mode = normMode_(d.getRange(DASH.mode).getDisplayValue()) || MODES[0];
   var list = String(d.getRange(DASH.list).getDisplayValue() || '').trim() || 'すべて';
   var order = String(d.getRange(DASH.order).getDisplayValue() || '').trim() || ORDERS[0];
   if ((mode === MODES[2] || mode === MODES[4]) && (!ctx || !ctx.full)) return ''; // 各ツールのブックを開くので、自動実行（10分ごと）かメニューで行う
@@ -1009,7 +1015,7 @@ function releaseRecorded_(mt, ctx) {
     if (ofzaStale_(r, ctx.cfg)) { if (Object.keys(CH).some(function (k) { return r.get(CH[k].cell) === HOLD + '（本文あり）'; })) holdStaleRecorded_(r, ctx.cfg); return; }
     Object.keys(CH).forEach(function (k) {
       if (r.get(CH[k].cell) !== HOLD + '（本文あり）') return;
-      var t = toolFor_(ctx, k, r.get('案件'));
+      var t = toolForRow_(ctx, k, r);
       if (!t) return;
       if (!groups[t.key]) { groups[t.key] = { tool: t, ids: [] }; order.push(t.key); }
       groups[t.key].ids.push({ id: r.get('管理ID') + (k === 'DM' ? '#DM' : ''), row: r, k: k });
@@ -1022,6 +1028,51 @@ function releaseRecorded_(mt, ctx) {
     g.ids.forEach(function (x) { if (ok[x.id]) { x.row.set(CH[x.k].cell, '送付待ち'); x.row.set('最終更新', new Date()); done++; } });
   });
   return done ? 'OFZA 記載済みを送付に回した ' + done + '件' : '';
+}
+
+// リストの送る手段を、あとから切り替える（v1.12）。apply=false なら件数だけ数える
+// ・まだ流していない会社：希望の手段を書くだけ（流すときにその手段を先にする）
+// ・流し中で、どの手段もまだ送っていない会社：その手段を先頭にし直す。先に配っていたフォームの行は「中止（切り替え）」にして送らない
+// ・どれかの手段で送った・送信中の会社、その手段の宛先がない会社：変えない
+function setListPrefer_(mt, ctx, list, prefer, apply) {
+  list = String(list || '').trim().replace(LIST_PREFIX, '');
+  var want = wantChannel_(prefer);
+  var out = { ok: true, list: list, prefer: want, notYet: 0, switched: 0, already: 0, sent: 0, noAddress: 0, excluded: 0 };
+  if (!list) return { ok: false, error: 'リストを選んでください' };
+  var waitingCell = function (v) { v = String(v || ''); return v.indexOf(HOLD) === 0 || v === '配布済み'; };
+  var cand = [], cancel = {};
+  mt.rows.forEach(function (r) {
+    if (String(r.get('リスト') || '').trim() !== list) return;
+    var st = r.get('状況');
+    if (/除外|対象外|完了|送付できず|重複/.test(st)) { out.excluded++; return; }
+    if (want && want !== 'フォーム' && !(want === 'メール' ? r.get('メールアドレス') : r.get('Instagram'))) { out.noAddress++; return; }
+    var chs = String(r.get('送る手段') || '').split('→').filter(function (k) { return CH[k]; });
+    if (!chs.length) { out.notYet++; if (apply) { r.set('希望の手段', want); r.set('最終更新', new Date()); } return; }
+    if (!want || chs[0] === want) { out.already++; if (apply && want) r.set('希望の手段', want); return; }
+    if (chs.indexOf(want) < 0) { out.noAddress++; return; }
+    // どの手段もまだ送っていない（予定・送信待ち・配っただけ）会社だけ
+    var busy = chs.some(function (k) { var v = String(r.get(CH[k].cell) || ''); return v && v !== '予定' && v !== '—' && !waitingCell(v); });
+    if (busy) { out.sent++; return; }
+    var c = { r: r, chs: chs, ids: [] };
+    chs.forEach(function (k) { if (waitingCell(r.get(CH[k].cell))) { var t = toolForRow_(ctx, k, r); var id = r.get('管理ID') + (k === 'DM' ? '#DM' : ''); if (!t || !t.cancel) { c.bad = true; return; } (cancel[t.key] = cancel[t.key] || { t: t, ids: [] }).ids.push(id); c.ids.push(id); } });
+    if (c.bad) { out.sent++; return; }
+    cand.push(c);
+  });
+  if (!apply) { out.switched = cand.length; return out; }
+  // 送付ブックの行を先に止める。止められた（まだ送信待ちだった）会社だけ切り替える
+  var stopped = {};
+  Object.keys(cancel).forEach(function (k) { var ok = cancel[k].t.cancel(cancel[k].ids, want + 'に切り替え'); Object.keys(ok).forEach(function (id) { stopped[id] = 1; }); });
+  cand.forEach(function (c) {
+    if (c.ids.some(function (id) { return !stopped[id]; })) { out.sent++; return; }
+    var r = c.r;
+    c.chs.forEach(function (k) { r.set(CH[k].cell, '予定'); });
+    r.set('送る手段', [want].concat(c.chs.filter(function (k) { return k !== want; })).join('→'));
+    r.set('希望の手段', want);
+    r.set('理由・メモ', 'リスト「' + list + '」の送る手段を「' + want + '」に切り替えました（まだ送っていなかったので、' + want + 'を先にします）');
+    r.set('最終更新', new Date());
+    out.switched++;
+  });
+  return out;
 }
 
 // OFZA照合ツールの記載が終わったあと（管理ツールから）：「記載OK」を付けたのに記載されなかった行は送らずに止める
@@ -1063,7 +1114,7 @@ function releasePrepared_(mt, ctx, anken, n, list, order) {
     if (!allL && r.get('リスト') !== list) return;
     Object.keys(CH).forEach(function (k) {
       if (String(r.get(CH[k].cell)).indexOf(HOLD) !== 0 && r.get(CH[k].cell) !== '配布済み') return;
-      var t = toolFor_(ctx, k, r.get('案件'));
+      var t = toolForRow_(ctx, k, r);
       if (!t) return;
       if (!groups[t.key]) { groups[t.key] = { tool: t, ids: [] }; order.push(t.key); }
       groups[t.key].ids.push({ id: r.get('管理ID') + (k === 'DM' ? '#DM' : ''), row: r, k: k });
@@ -1159,6 +1210,12 @@ function updateDash_(mt, ctx) {
     d.getRange('C9').setValue('← 古い順＝管理ID の小さい順／新しい順＝管理ID の大きい順（最近取り込んだ会社から）');
     d.getRange(DASH.mode).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(MODES, true).setAllowInvalid(false).build());
   }
+  // 1.12：流し方の名前を変えた。前の名前のままなら新しい名前に書き換え、選択肢も入れ直す
+  var rawMode = String(d.getRange(DASH.mode).getDisplayValue() || '').trim();
+  if (MODES.indexOf(rawMode) < 0) {
+    d.getRange(DASH.mode).clearDataValidations().setValue(normMode_(rawMode) || MODES[0]);
+    d.getRange(DASH.mode).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(MODES, true).setAllowInvalid(false).build());
+  }
   d.getRange(DASH.tableRow, 1, 1, DASH_COLS.length).setValues([DASH_COLS]).setFontWeight('bold').setBackground('#e8eaed');
   var old2 = Math.max(d.getLastRow() - DASH.tableRow, 0);
   if (old2) d.getRange(DASH.tableRow + 1, 1, old2, Math.max(DASH_COLS.length, LIST_COLS.length)).clearContent().setFontWeight('normal').setBackground(null);
@@ -1226,11 +1283,11 @@ function api_(p) {
       var mt = masterTable_();
       var ctx = { cfg: cfg };
       var ss0 = SpreadsheetApp.getActiveSpreadsheet();
-      return { ok: true, version: HUB_VERSION, lists: listStats_(mt), bookId: ss0.getId(), bookUrl: ss0.getUrl ? ss0.getUrl() : '', modes: MODES, orders: ORDERS, sheets: sheetsFor_(ctx, 'すべて'), stopped: yes_(cfg['送付を止める（一括停止）']), ankens: countsByAnken_(mt, ctx).map(function (x) { return { name: x.name, stock: x.counts['未対応'], stages: x.counts, prepared: x.counts['OFZA問題なし・記載待ち'] + x.counts['OFZA記録済み・送付前'], unrecorded: x.counts['OFZA問題なし・記載待ち'], recorded: x.counts['OFZA記録済み・送付前'], waiting: x.counts['OFZA確認中'], sending: x.counts['送付中'], drafts: x.counts['下書き'], done: x.counts['送付済み'] + x.counts['追撃候補'] + x.counts['追撃対象'] + x.counts['追撃済み'], target: x.target, shortage: x.shortage, followupDue: x.followupDue, composeForm: x.work.composeForm || 0, composeMail: x.work.composeMail || 0, composeDm: x.work.composeDm || 0, sendForm: x.work.sendForm || 0, sendMail: x.work.sendMail || 0, sendDm: x.work.sendDm || 0, recordable: x.work.recordable || 0, sheets: sheetsFor_(ctx, x.name === '（案件なし）' ? '' : x.name), compose: composeMode_(cfg, x.name === '（案件なし）' ? '' : x.name) }; }), compose: composeMode_(cfg, ''), assign: assignStats_(), templates: Object.keys(templates_().byName), listTemplates: templates_().byList };
+      return { ok: true, version: HUB_VERSION, lists: listStats_(mt), bookId: ss0.getId(), bookUrl: ss0.getUrl ? ss0.getUrl() : '', modes: MODES, orders: ORDERS, sheets: sheetsFor_(ctx, 'すべて'), stopped: yes_(cfg['送付を止める（一括停止）']), ankens: countsByAnken_(mt, ctx).map(function (x) { return { name: x.name, stock: x.counts['未対応'], stages: x.counts, prepared: x.counts['OFZA問題なし・記載待ち'] + x.counts['OFZA記録済み・送付前'], unrecorded: x.counts['OFZA問題なし・記載待ち'], recorded: x.counts['OFZA記録済み・送付前'], waiting: x.counts['OFZA確認中'], sending: x.counts['送付中'], drafts: x.counts['下書き'], done: x.counts['送付済み'] + x.counts['追撃候補'] + x.counts['追撃対象'] + x.counts['追撃済み'], target: x.target, shortage: x.shortage, followupDue: x.followupDue, composeForm: x.work.composeForm || 0, composeMail: x.work.composeMail || 0, composeDm: x.work.composeDm || 0, sendForm: x.work.sendForm || 0, sendMail: x.work.sendMail || 0, sendDm: x.work.sendDm || 0, recordable: x.work.recordable || 0, sheets: sheetsFor_(ctx, x.name === '（案件なし）' ? '' : x.name), compose: composeMode_(cfg, x.name === '（案件なし）' ? '' : x.name) }; }), compose: composeMode_(cfg, ''), assign: assignStats_(), templates: Object.keys(templates_().byName), listTemplates: templates_().byList, tabs: tabWork_(mt, ctx) };
     }
     // 管理ツールから：案件・件数・流し方を指定して流す（ダッシュボードの「実行する」と同じ）
     if (p.action === 'release') {
-      var mode = MODES.indexOf(String(p.mode || '')) >= 0 ? String(p.mode) : MODES[0];
+      var mode = normMode_(p.mode) || MODES[0];
       var n = Math.floor(num_(p.count, 0));
       var anken = String(p.anken || '').trim() || 'すべて';
       var mt3 = masterTable_();
@@ -1238,7 +1295,7 @@ function api_(p) {
       var list = String(p.list || '').trim();
       var order = ORDERS.indexOf(String(p.order || '')) >= 0 ? String(p.order) : ORDERS[0];
       // 貼ったばかりのリストの取込が終わっていなければ、流さずに知らせる（取込の続きはすぐ動かす）
-      if (mode === MODES[0] || mode === MODES[1]) {
+      if (mode === MODES[0] || mode === MODES[1] || mode === MODES[5]) {
         var pend = pendingListRows_(list);
         if (pend > 0) { scheduleContinue_(); return { ok: false, error: (list && list !== 'すべて' ? 'リスト「' + list + '」' : 'リスト') + 'の取込がまだ途中です（残り ' + pend + '行）。取込は自動で続けているので、1〜3分たってからもう一度「実行」を押してください', pending: pend }; }
       }
@@ -1292,6 +1349,16 @@ function api_(p) {
       setupTemplateTabs_(SpreadsheetApp.getActiveSpreadsheet());
       var T = templates_();
       return { ok: true, names: Object.keys(T.byName), byList: T.byList, def: String(cfg['既定の雛形'] || '') };
+    }
+    if (p.action === 'setListPrefer') {
+      var lock2 = LockService.getScriptLock();
+      if (!lock2.tryLock(20000)) return { ok: false, error: 'いま統合ブックが動いています。少し待ってからもう一度' };
+      try {
+        var mtP = masterTable_(), ctxP = { cfg: readCfg_() };
+        var resP = setListPrefer_(mtP, ctxP, p.list, p.prefer, p.apply === true);
+        if (p.apply === true) { mtP.flush(); log_('設定', 'リスト「' + resP.list + '」の送る手段を「' + resP.prefer + '」に：まだ流していない ' + resP.notYet + '件・流し中を切り替え ' + resP.switched + '件'); }
+        return resP;
+      } finally { lock2.releaseLock(); }
     }
     if (p.action === 'setListTemplate') {
       var T2 = templates_();
@@ -1704,7 +1771,7 @@ function dispatchRows_(mt, ctx) {
     }
     // next.action === 'send'
     var k = next.channel;
-    var tool = toolFor_(ctx, k, r.get('案件'));
+    var tool = toolForRow_(ctx, k, r);
     if (!tool) continue;
     if (used[k] + planned[k] >= caps[k]) continue;
     // OFZA の確認が古ければ、配る前に確認し直す（自分たちの送付記録による「送付1月以内NG」は除く）
@@ -1727,7 +1794,7 @@ function dispatchRows_(mt, ctx) {
     var p = plan[pk], k = p.k;
     p.rows.forEach(function (r) { r._dispatch = k; });
     var ok = p.tool.append(p.rows);
-    p.rows.slice(0, ok).forEach(function (r) { r.set(CH[k].cell, '配布済み'); r.set(CH[k].at, new Date()); r.set('最終更新', new Date()); });
+    p.rows.slice(0, ok).forEach(function (r) { r.set(CH[k].cell, '配布済み'); r.set(CH[k].at, new Date()); r.set('送付タブ', p.tool.tab || ''); r.set('最終更新', new Date()); });
     mt.flush(); // 配った印はすぐ残す（この後で止まっても、同じ行を2回配らない）
     used[k] += ok;
     sent[k] = (sent[k] || 0) + ok;
@@ -1805,6 +1872,14 @@ function collectResults_(mt, ctx) {
       n += t.collect(byId, ctx);
     });
   });
+  usedTabs_(mt).forEach(function (tab) {
+    Object.keys(CH).forEach(function (k) {
+      var t = toolFor_(ctx, k, '', tab);
+      if (!t || seen[t.key]) return;
+      seen[t.key] = 1;
+      n += t.collect(byId, ctx);
+    });
+  });
   return n ? '結果 ' + n + '件' : '';
 }
 
@@ -1817,6 +1892,14 @@ function labelTools_(mt, ctx) {
   [''].concat(Object.keys(ankens_(ctx))).forEach(function (an) {
     Object.keys(CH).forEach(function (k) {
       var t = toolFor_(ctx, k, an);
+      if (!t || seen[t.key] || !t.label) return;
+      seen[t.key] = 1;
+      try { n += t.label(byId, ctx.cfg); } catch (e) { log_('エラー', 'OFZA状況の列を書けませんでした：' + e); }
+    });
+  });
+  usedTabs_(mt).forEach(function (tab) {
+    Object.keys(CH).forEach(function (k) {
+      var t = toolFor_(ctx, k, '', tab);
       if (!t || seen[t.key] || !t.label) return;
       seen[t.key] = 1;
       try { n += t.label(byId, ctx.cfg); } catch (e) { log_('エラー', 'OFZA状況の列を書けませんでした：' + e); }
@@ -1867,18 +1950,55 @@ function ankenOf_(ctx, name) {
   };
 }
 // 手段と案件から、送り先のツールのタブを開く（同じタブは1回だけ開く）
-function toolFor_(ctx, k, anken) {
+// その会社を配る（配った）タブ：配ったタブが残っていればそれ。まだ配っていなければ、リストのタブ（設定が「はい」のとき）→ 案件の送り先
+function tabFor_(ctx, r, k) {
+  var rec = String(r.get('送付タブ') || '').trim();
+  var cell = String(r.get(CH[k].cell) || '').trim();
+  if (rec && cell !== '予定') return rec;
+  if (cell && cell !== '予定' && cell !== '—') return ''; // 前の版で配った会社：案件の送り先のまま
+  var list = String(r.get('リスト') || '').trim();
+  if (list === SH.imp) list = ''; // 「取込」タブに貼った会社は、リストではないので案件の送り先へ
+  if (list && yes_(ctx.cfg['送付タブをリストごとに分ける'] == null ? 'はい' : ctx.cfg['送付タブをリストごとに分ける'])) return safeTab_(list);
+  return '';
+}
+function safeTab_(name) { return String(name).replace(/[\[\]\*\?\/\\:]/g, '_').slice(0, 90); }
+function toolForRow_(ctx, k, r) { return toolFor_(ctx, k, r.get('案件'), tabFor_(ctx, r, k)); }
+// 回収・ラベル書きで見るタブ：案件の送り先＋マスターに残った「送付タブ」
+// タブごとの仕事の数（管理ツールが、仕事のあるタブにだけ本文作成・送信を指示する）
+function tabWork_(mt, ctx) {
+  var out = { form: {}, dm: {}, mail: {} }, key = { 'フォーム': 'form', 'DM': 'dm', 'メール': 'mail' };
+  mt.rows.forEach(function (r) {
+    if (r.get('状況') !== '送付中') return;
+    Object.keys(CH).forEach(function (k) {
+      var v = String(r.get(CH[k].cell) || '');
+      var kind = v === HOLD ? 'compose' : (v === '送付待ち' || v === '配布済み') ? 'send' : '';
+      if (!kind) return;
+      var rec = String(r.get('送付タブ') || '').trim();
+      var a = ankenOf_(ctx, r.get('案件'));
+      var tab = rec || (k === 'フォーム' ? a.formTab : k === 'DM' ? a.dmTab : a.mailTab) || '統合ブック';
+      var o = out[key[k]][tab] = out[key[k]][tab] || { compose: 0, send: 0 };
+      o[kind]++;
+    });
+  });
+  return out;
+}
+function usedTabs_(mt) {
+  var seen = {}, out = [];
+  mt.rows.forEach(function (r) { var t = String(r.get('送付タブ') || '').trim(); if (t && !seen[t]) { seen[t] = 1; out.push(t); } });
+  return out;
+}
+function toolFor_(ctx, k, anken, tabOverride) {
   var a = ankenOf_(ctx, anken);
   var isMail = k === 'メール';
   var id = bookId_(ctx.cfg[isMail ? 'メール送信ブックID' : 'フォーム送信ブックID']);
-  var tab = k === 'フォーム' ? a.formTab : k === 'DM' ? a.dmTab : a.mailTab;
+  var tab = tabOverride || (k === 'フォーム' ? a.formTab : k === 'DM' ? a.dmTab : a.mailTab);
   if (!id || !tab) return null;
   var key = (isMail ? 'メール|' : 'フォーム|') + id + '|' + tab;
   ctx.toolCache = ctx.toolCache || {};
   if (!(key in ctx.toolCache)) {
     var t = isMail ? mailTool_(id, tab) : formTool_(id, tab);
     // 案件タブに新しいタブ名を書いたときは、送付ブックにそのタブを作る（見出しは雛形から）
-    if (t.error && /がありません/.test(t.error) && yes_(ctx.cfg['送付タブがなければ作る'])) {
+    if (t.error && /がありません/.test(t.error) && (tabOverride || yes_(ctx.cfg['送付タブがなければ作る']))) {
       try {
         var o2 = {}; o2[isMail ? 'メール送信シート' : (k === 'DM' ? 'DM送信タブ' : 'フォーム送信タブ')] = tab;
         if (!isMail) { o2['フォーム送信タブ'] = tab; o2['DM送信タブ'] = tab; o2['メール送信シート'] = ''; } else { o2['フォーム送信タブ'] = ''; o2['DM送信タブ'] = ''; }
@@ -1886,7 +2006,7 @@ function toolFor_(ctx, k, anken) {
         t = isMail ? mailTool_(id, tab) : formTool_(id, tab);
       } catch (e) { t = { error: 'タブ「' + tab + '」を作れませんでした：' + e }; }
     }
-    if (t.error) { log_('エラー', t.error); t = null; } else t.key = key;
+    if (t.error) { log_('エラー', t.error); t = null; } else { t.key = key; t.tab = tab; }
     ctx.toolCache[key] = t;
   }
   return ctx.toolCache[key];
@@ -1944,7 +2064,7 @@ function formTool_(bookId, tab) {
         if (!r) return;
         var k = dm ? 'DM' : 'フォーム';
         var st = String(x[FORM.status - 1] || '').trim();
-        if (!st) return;
+        if (!st || st.indexOf(CANCEL_WORD) === 0) return; // 統合ブックが止めた行（手段の切り替えなど）は読まない
         if (st === HOLD && x[FORM.ready - 1] === true) {
           var bp = dm ? (String(x[FORM.body - 1] || '').trim() ? '' : '本文が空') : bodyProblem_(x[FORM.subject - 1], x[FORM.body - 1], false);
           if (bp) { if (r.get('理由・メモ') !== k + '：本文を確かめてください（' + bp + '）') { r.set('理由・メモ', k + '：本文を確かめてください（' + bp + '）'); r.set('最終更新', new Date()); n++; } }
@@ -1982,6 +2102,23 @@ function formTool_(bookId, tab) {
       // フォーム送信ツールは OFZA状況が「記載済み（送付許可）」の行だけ送るので、送りに回した行はここで書いておく
       var lc = sh.getLastColumn(), oc = lc ? sh.getRange(1, 1, 1, lc).getDisplayValues()[0].map(function (x) { return String(x).trim(); }).indexOf(OFZA_STATE_HEADER) : -1;
       if (oc >= 0 && pickF.length) setCells_(sh, pickF.map(function (c) { return colLetter_(oc + 1) + c.row; }), OFZA_STATE.ok);
+      return ok;
+    },
+    // まだ送っていない行（G が「送信待ち」）を止める。止めた行の管理IDを返す（送った・送信中の行は触らない）
+    cancel: function (keys, why) {
+      var want = {}; keys.forEach(function (k) { want[k] = 1; });
+      var last = lastDataRow_(sh, [FORM.company, FORM.url, FORM.hubId], 2);
+      var ok = {};
+      if (last < 2) return ok;
+      var v = sh.getRange(2, 1, last - 1, FORM.hubId).getValues();
+      var cells = [];
+      v.forEach(function (x, i) {
+        var key = String(x[FORM.hubId - 1] || '').trim();
+        if (!want[key]) return;
+        if (String(x[FORM.status - 1]).trim() !== HOLD) return;
+        cells.push('G' + (i + 2)); ok[key] = true;
+      });
+      if (cells.length) setCells_(sh, cells, CANCEL_WORD + '（' + (why || '切り替え') + '）');
       return ok;
     }
   };
@@ -2275,7 +2412,7 @@ function masterTable_() {
   var head = sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(function (h) { return String(h).trim(); });
   var missing = MASTER_HEADERS.filter(function (h) { return head.indexOf(h) < 0; });
   // 版が上がって増えた列（追撃予定日・追撃など）は右端に足す。それ以外が無いときは止める
-  var added = ['追撃予定日', '追撃', 'OFZA確認し直し', 'リスト', '段階', '希望の手段'];
+  var added = ['追撃予定日', '追撃', 'OFZA確認し直し', 'リスト', '段階', '希望の手段', '送付タブ'];
   var addable = missing.filter(function (h) { return added.indexOf(h) >= 0; });
   missing = missing.filter(function (h) { return added.indexOf(h) < 0; });
   if (missing.length) throw new Error('マスターの見出しが足りません：' + missing.join('、') + '（見出しの名前を変えないでください）');

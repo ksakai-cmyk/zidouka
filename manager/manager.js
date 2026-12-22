@@ -4,13 +4,18 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const send = (m) => chrome.runtime.sendMessage(m);
 const fmt = (t) => { const d = new Date(t); const p = (n) => String(n).padStart(2, '0'); return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+// 流し方ごとの説明（工程の図・対象の件数・実際に送るかは、その下に出す）
 const NOTE = {
-  'OFZA〜送付まで（一括）': '未対応の古い順に件数分を、OFZA 照合 → 振り分け → 本文作成 → OFZA に送付を記載 → 記載できた会社だけ送付まで続けて進めます。',
-  'OFZA〜本文作成まで（送付は待つ）': '空き時間用：OFZA 照合と本文作成までを済ませ、送らずに待ちます（OFZA には記載しません。NG・お断りは除外）。あとで「準備済みを送付」で送ります。',
-  '準備済みを送付': '本文作成まで済ませてある会社を、件数分だけ OFZA に送付を記載し、記載できた会社だけ送ります。',
-  'OFZAに記載のみ（送付は待つ）': '本文ができている会社を、件数分だけ OFZA に送付を記載します（記載済み＝送付許可）。送るのは「記載済みを送付」で。',
-  '記載済みを送付': 'OFZA に記載済み（送付許可）で待っている会社を、件数分だけ送ります。',
+  all: '未対応の会社から件数分を、OFZA 照合 → 振り分け → 本文 → OFZA に送付を記載 → 記載できた会社だけ送付まで、続けて進めます。',
+  check: 'OFZA 照合だけをします（OFZA には記載しません・送りません）。問題なしの会社は送付シートの「確認のみ（本文未対応）」で止まり、AI の本文作成の対象になります。NG・お断りは除外。',
+  prep: '空き時間用：OFZA 照合と本文までを済ませ、記載も送付もせずに待ちます。あとで「記載・送付のみ」で送ります。',
+  record: '本文ができている会社を、件数分だけ OFZA に送付を記載します（記載済み＝送付許可）。送りません。送るのは「送付のみ」で。',
+  send: '本文ができている会社を、件数分だけ OFZA に送付を記載し、記載できた会社だけ送ります。',
+  sendonly: 'OFZA に記載済み（送付許可）で待っている会社を、件数分だけ送ります。記載はしません。',
+  followup: 'メールを送ってから決まった営業日がたち、返信のない会社に、追撃メールを送ります（件数・リストの指定は使いません）。',
 };
+let LAST_HUB = null;
+let showNote = null;
 
 // 案件ごとの段階（統合ブックの「段階」と同じ名前。古い統合ブックなら前の数え方で出す）
 const STAGE_COLS = [['未対応', '未対応'], ['OFZA確認中', 'OFZA確認中'], ['OFZA問題なし・記載待ち', '記載待ち'], ['OFZA記録済み・送付前', '送付前'], ['送付中', '送付中'], ['下書き', '下書き'], ['送付済み', '送付済み'], ['追撃候補', '追撃候補'], ['追撃対象', '追撃対象']];
@@ -39,6 +44,7 @@ async function saveSettings() {
 async function loadHub() {
   // つながるたびに、リスト作成・OFZA 照合のつなぎ先がまだなら入れる（入っていれば何もしない）
   const r = await send({ type: 'hubStatus', sync: true }).catch((e) => ({ ok: false, error: e.message }));
+  if (r && r.ok) { LAST_HUB = r; if (showNote) showNote(); }
   if (r && r.ok && (r.synced || []).length) loadTools();
   if (!r || !r.ok) { $('ankens').innerHTML = `<span class="warn">統合ブックを読めません：${esc(r && r.error)}</span>`; return; }
   const cur = $('anken').value;
@@ -54,11 +60,23 @@ async function loadHub() {
   const curT = $('impTpl').value;
   $('impTpl').innerHTML = tplOpt(curT, tplNames.length ? '（選ばない：案件・既定の雛形を使う）' : '（雛形がまだありません：統合ブックの「雛形」タブに登録）');
   $('listNames').innerHTML = lists.map((l) => `<option value="${esc(l.name)}">`).join('');
-  $('lists').innerHTML = lists.length ? `<table><tr><th>リスト</th><th>貼った行</th><th>未対応</th><th>流し中</th><th>完了</th><th>重複・除外</th><th>本文の雛形</th></tr>` +
-    lists.map((l) => `<tr><td>${esc(l.name)}</td><td>${(l.rows || 0).toLocaleString()}</td><td>${l.stock.toLocaleString()}</td><td>${l.flowing.toLocaleString()}</td><td>${l.done.toLocaleString()}</td><td>${l.dup.toLocaleString()}</td><td><select data-ltpl="${esc(l.name)}">${tplOpt(byList[l.name] || '', '（案件・既定）')}</select></td></tr>`).join('') + '</table>' : 'まだリストがありません。';
+  $('lists').innerHTML = lists.length ? `<table><tr><th>リスト</th><th>貼った行</th><th>未対応</th><th>流し中</th><th>完了</th><th>重複・除外</th><th>本文の雛形</th><th>送る手段を切り替え</th></tr>` +
+    lists.map((l) => `<tr><td>${esc(l.name)}</td><td>${(l.rows || 0).toLocaleString()}</td><td>${l.stock.toLocaleString()}</td><td>${l.flowing.toLocaleString()}</td><td>${l.done.toLocaleString()}</td><td>${l.dup.toLocaleString()}</td><td><select data-ltpl="${esc(l.name)}">${tplOpt(byList[l.name] || '', '（案件・既定）')}</select></td><td><select data-pref="${esc(l.name)}"><option>メール</option><option>フォーム</option><option>DM</option></select> <button type="button" data-prefgo="${esc(l.name)}">数える</button></td></tr>`).join('') + '</table>' : 'まだリストがありません。';
   $('lists').querySelectorAll('[data-ltpl]').forEach((sel) => { sel.onchange = async () => {
     const x = await send({ type: 'hub', action: 'setListTemplate', list: sel.dataset.ltpl, template: sel.value }).catch((e) => ({ ok: false, error: e.message }));
     $('impMsg').textContent = x && x.ok ? `「リスト：${sel.dataset.ltpl}」の雛形を「${sel.value || '案件・既定'}」にしました（本文ができている会社は変わりません）` : '雛形を変えられません：' + (x && x.error);
+  }; });
+  // 送る手段の切り替え：1回目は数えるだけ、2回目で切り替える（まだ送っていない会社だけ）
+  $('lists').querySelectorAll('[data-prefgo]').forEach((btn) => { btn.onclick = async () => {
+    const list = btn.dataset.prefgo, prefer = $('lists').querySelector(`[data-pref="${CSS.escape(list)}"]`).value;
+    const apply = btn.dataset.ready === prefer;
+    btn.disabled = true;
+    const x = await send({ type: 'hub', action: 'setListPrefer', list, prefer, apply }).catch((e) => ({ ok: false, error: e.message }));
+    btn.disabled = false;
+    if (!x || !x.ok) { $('impMsg').textContent = '切り替えられません：' + (x && x.error); return; }
+    const detail = `まだ流していない ${x.notYet}社・流し中でまだ送っていない ${x.switched}社（もう送った・送信中 ${x.sent}社、${prefer}の宛先がない ${x.noAddress}社、除外など ${x.excluded}社は変えません）`;
+    if (apply) { $('impMsg').textContent = `「リスト：${list}」の送る手段を「${prefer}」にしました：${detail}`; btn.dataset.ready = ''; btn.textContent = '数える'; loadHub(); }
+    else { $('impMsg').textContent = `「リスト：${list}」を「${prefer}」を先に送る形にすると：${detail}。よければもう一度押してください`; btn.dataset.ready = prefer; btn.textContent = `${x.notYet + x.switched}社を切り替える`; }
   }; });
   const as = r.assign || {};
   $('ankens').innerHTML = (r.stopped ? '<div class="warn">統合ブックの設定タブで「送付を止める（一括停止）」が「はい」になっています</div>' : '') +
@@ -115,8 +133,35 @@ async function renderJob() {
 
 document.addEventListener('DOMContentLoaded', async () => {
   $('mode').innerHTML = MGR.MODES.map((m) => `<option>${esc(m)}</option>`).join('');
-  const showNote = () => { $('mode-note').textContent = NOTE[$('mode').value] || ''; };
-  $('mode').onchange = showNote; showNote();
+  showNote = () => {
+    const kind = MGR.KIND[$('mode').value] || 'all';
+    const on = MGR.STEPS_OF[kind] || [];
+    const chain = kind === 'followup' ? ['追撃'] : ['確認', '本文', '記載', '送付'];
+    // 対象の件数（統合ブックの案件ごとの件数から。リストを選んでいれば、未対応はそのリストの数）
+    const r = LAST_HUB, an = $('anken').value, li = $('list').value;
+    let cnt = '';
+    if (r && r.ankens) {
+      const as = r.ankens.filter((a) => an === 'すべて' || a.name === an);
+      const sum = (f) => as.reduce((n, a) => n + (Number(f(a)) || 0), 0);
+      const st = (k) => sum((a) => (a.stages || {})[k]);
+      const lst = (r.lists || []).find((l) => l.name === li);
+      if (kind === 'all' || kind === 'check' || kind === 'prep') cnt = `未対応 ${(li !== 'すべて' && lst ? lst.stock : st('未対応')).toLocaleString()}社`;
+      else if (kind === 'record' || kind === 'send') cnt = `本文済み・記載待ち ${st('OFZA問題なし・記載待ち').toLocaleString()}社` + (li !== 'すべて' ? '（案件の合計）' : '');
+      else if (kind === 'sendonly') cnt = `記載済み・送付前 ${st('OFZA記録済み・送付前').toLocaleString()}社` + (li !== 'すべて' ? '（案件の合計）' : '');
+      else if (kind === 'followup') cnt = `追撃の日を過ぎた ${sum((a) => a.followupDue).toLocaleString()}社`;
+    }
+    $('mode-flow').innerHTML = chain.map((x) => `<span class="st${on.includes(x) ? ' on' : ''}">${esc(x)}</span>`).join('<span class="ar">→</span>') +
+      (cnt ? `<span class="cnt">対象：${esc(cnt)}</span>` : '') + (MGR.SENDS[kind] ? '<span class="send">実際に送ります</span>' : '<span class="cnt mut">送りません</span>');
+    // AI で本文を作る設定なら、「本文」は AI 待ちになることを出す
+    const a0 = r && r.ankens ? (r.ankens.find((a) => a.name === an) || {}) : {};
+    const comp = (an !== 'すべて' && a0.compose) || (r && r.compose) || '';
+    const aiNote = on.includes('本文') && comp && comp !== 'AI（ツールで作る）' ? `　※本文の作り方が「${comp}」なので、「本文」は営業オートでは作らずに待ちます（送付シートの「確認のみ（本文未対応）」の行に、AI が「雛形」で件名・本文を入れると、記載・送付に進みます）。` : '';
+    // 前に「全部まとめて」で流して記載待ちになっている会社も、記載のある流し方では一緒に記載（と送付）する
+    const rec = r && r.ankens ? r.ankens.reduce((n, a) => n + (Number(a.recordable) || 0), 0) : 0;
+    const recNote = rec && on.includes('記載') ? `　★前に「全部まとめて」で流して OFZA 記載待ちの ${rec.toLocaleString()}社も、一緒に OFZA に記載して送ります（「全部まとめて」で流した会社は、記載できたら送る指示のままです）。` : '';
+    $('mode-note').textContent = (NOTE[kind] || '') + aiNote + recNote;
+  };
+  $('mode').onchange = showNote; $('anken').addEventListener('change', showNote); $('list').addEventListener('change', showNote); showNote();
   const s = await loadSettings();
   $('btn-save').onclick = async () => {
     await saveSettings();

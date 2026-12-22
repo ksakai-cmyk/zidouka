@@ -25,8 +25,13 @@ t('準備済みを送付：送信だけ', () => {
 t('記載のみ：OFZA の記載だけ／記載済みを送付：記載せずに送信だけ', () => {
   assert.deepStrictEqual(MGR.buildSteps('record', sheets).map((x) => x.tool + ':' + x.cmd), ['ofza:record']);
   assert.deepStrictEqual(MGR.buildSteps('sendonly', sheets).map((x) => x.cmd), ['send', 'send', 'dm']);
-  assert.strictEqual(MGR.KIND['OFZAに記載のみ（送付は待つ）'], 'record');
-  assert.strictEqual(MGR.KIND['記載済みを送付'], 'sendonly');
+  assert.strictEqual(MGR.KIND[MGR.normMode('OFZAに記載のみ（送付は待つ）')], 'record', '前の名前も同じ意味');
+  assert.strictEqual(MGR.KIND[MGR.normMode('記載済みを送付')], 'sendonly');
+  assert.strictEqual(MGR.KIND[MGR.normMode('準備済みを送付')], 'send');
+  assert.strictEqual(MGR.KIND['送付のみ'], 'sendonly');
+  assert.strictEqual(MGR.KIND['確認だけ（記載しない）'], 'check');
+  assert.deepStrictEqual(MGR.STEPS_OF.send, ['記載', '送付']);
+  assert.ok(MGR.SENDS.all && MGR.SENDS.send && MGR.SENDS.sendonly && !MGR.SENDS.record && !MGR.SENDS.check && !MGR.SENDS.prep);
 });
 t('列の対応付け：見出しから推測し、選んだ項目名の行に直す', () => {
   assert.strictEqual(MGR.guessField('クリニック名・会社名'), '会社名');
@@ -54,7 +59,7 @@ t('OFZA の記載は、頼んだ後に done・error・busy になったら終わ
 });
 t('流し方の文字が統合ブックと同じ', () => {
   const src = require('fs').readFileSync(__dirname + '/../../hub/Code.gs', 'utf8');
-  MGR.MODES.forEach((m) => assert.ok(src.includes("'" + m + "'"), m));
+  MGR.MODES.filter((m) => MGR.KIND[m] !== 'followup').forEach((m) => assert.ok(src.includes("'" + m + "'"), m));
 });
 t('フォームは15秒たって送信も作成もしていなければ終わり', () => {
   const step = { tool: 'form', startedAt: 0 };

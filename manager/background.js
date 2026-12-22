@@ -108,11 +108,13 @@ async function syncTools(st) {
 // v2.8：全員の OFZA 確認を待たず、終わった会社から本文作成・記載・送付へ進める（空いたツールから並行に）。
 // 実行中でも次の指示を足せる（統合ブックが会社ごとに流し方を覚えているので、指示はまとめて1つの流れで進める）
 async function startJob({ anken, list, count, mode, order }) {
+  mode = MGR.normMode(mode);
+  const kind = MGR.KIND[mode];
+  if (!kind) return { ok: false, error: '流し方を選んでください' };
+  if (kind === 'followup') return startFollowup(false);
   const cur = await get('mgr_job');
   const running = cur && cur.phase !== 'done';
   if (running && !cur.pipe) return { ok: false, error: '追撃メールの送付中です。終わってから始めてください' };
-  const kind = MGR.KIND[mode];
-  if (!kind) return { ok: false, error: '流し方を選んでください' };
   let r;
   try { r = await hub({ action: 'release', anken, list: list || 'すべて', count, mode, order: order || '古い順' }); }
   catch (e) { await log('実行できません：' + e.message, true); return { ok: false, error: e.message }; }
@@ -134,7 +136,7 @@ async function startJob({ anken, list, count, mode, order }) {
     await log(`実行中の流れに足しました（${anken}・${mode}・${r.released}件）`);
   } else {
     job = { pipe: true, anken, list: list && list !== 'すべて' ? list : '', count, released: r.released, mode, kind, wants: Object.assign({}, MGR.WANTS[kind]), sheets: r.sheets || {},
-      noCompose: r.compose ? r.compose !== 'AI（ツールで作る）' : false, startedAt: Date.now(), phase: 'pipe', active: {}, stuck: {}, orders: [{ at: Date.now(), anken, list: list || 'すべて', count, mode, released: r.released }] };
+      noCompose: kind === 'check' || (r.compose ? r.compose !== 'AI（ツールで作る）' : false), startedAt: Date.now(), phase: 'pipe', active: {}, stuck: {}, orders: [{ at: Date.now(), anken, list: list || 'すべて', count, mode, released: r.released }] };
   }
   await set({ mgr_job: job, mgr_watch: null });
   await ensureAlarm();
@@ -302,6 +304,7 @@ async function tickPipe(job, now) {
   await hubRun(job);
   const st = await hub({ action: 'status' });
   if (st.sheets) job.sheets = Object.assign({}, job.sheets, st.sheets);
+  if (st.tabs) job.tabs = st.tabs;
   const work = MGR.workOf(st.ankens, job.anken);
   job.work = work;
   job.active = job.active || {}; job.stuck = job.stuck || {};
@@ -440,7 +443,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     }
     if (m.type === 'hubStatus') { const st = await hub({ action: 'status' }); if (m.sync) st.synced = await syncTools(st); return st; }
     if (m.type === 'start') return startJob(m);
-    if (m.type === 'hub' && ['addList', 'addAnken', 'import', 'setListTemplate', 'templates'].includes(m.action)) { const b = Object.assign({}, m); delete b.type; return hub(b); }
+    if (m.type === 'hub' && ['addList', 'addAnken', 'import', 'setListTemplate', 'templates', 'setListPrefer'].includes(m.action)) { const b = Object.assign({}, m); delete b.type; return hub(b); }
     if (m.type === 'stop') return stopJob();
     if (m.type === 'followup') return startFollowup(false);
     if (m.type === 'refill') {

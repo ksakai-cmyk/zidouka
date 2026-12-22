@@ -46,7 +46,7 @@ cfgSet('フォーム送信ブックID', FORM_ID); cfgSet('メール送信ブッ�
 cfgSet('本文の作り方', 'AI（ツールで作る）'); // ツールで本文を作る流れ（機能は残す）を通しで確かめる
 // 本物と同じく、初期設定で各ツールのブックに「統合ブック」タブを作る
 assert.strictEqual(G.ensureToolTabs_(G.readCfg_()).length, 2);
-const fs1 = fb.getSheetByName('統合ブック'), ms = mb.getSheetByName('統合ブック');
+let fs1 = fb.getSheetByName('統合ブック'); const ms = mb.getSheetByName('統合ブック');
 const TOKEN = G.readCfg_()['合言葉（ツール連携）'];
 const calls = [];
 let E2E_IDS = [];
@@ -190,11 +190,13 @@ const server = https.createServer({ cert: fs.readFileSync(CERT), key: fs.readFil
       await sleep(2500);
     }
     assert.strictEqual(job.phase, 'pipe', JSON.stringify(job).slice(0, 300));
+    fs1 = fb.getSheetByName('スクレイピング'); // リストごとのタブ（v1.12）：リスト「スクレイピング」の会社は、送付ブックの「スクレイピング」タブへ
+    assert.ok(fs1, 'リスト名のタブができる');
     let n = 0; for (let r = 2; r <= fs1.getLastRow(); r++) if (/^テスト/.test(fs1.cell(r, 1) || '')) n++;
     assert.strictEqual(n, 3, 'フォーム送信ツールのタブに3社：' + JSON.stringify(G.masterTable_().rows.filter((r) => /^テスト/.test(r.get('会社名'))).map((r) => [r.get('会社名'), r.get('リスト'), r.get('状況'), r.get('送る手段'), r.get('フォーム'), r.get('理由・メモ'), r.get('OFZA確認')])));
     assert.ok(job.active.form && job.active.form.cmd === 'compose' && job.active.form.startedAt, JSON.stringify(job.active));
     const logs = await page.evaluate(() => chrome.storage.local.get('mgr_log').then((x) => x.mgr_log.map((l) => l.text)));
-    assert.ok(logs.some((t) => /フォーム・DM 送信「統合ブック」の本文作成を(始めました|始められません)/.test(t)), logs.slice(0, 6).join(' / '));
+    assert.ok(logs.some((t) => /フォーム・DM 送信「スクレイピング」の本文作成を(始めました|始められません)/.test(t)), logs.slice(0, 6).join(' / '));
   });
 
   await test('本文ができた行だけ OFZA に記載してよい印が付き、送信は待ったまま', async () => {
