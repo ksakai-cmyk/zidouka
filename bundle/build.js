@@ -49,6 +49,11 @@ for (const t of TOOLS) {
     if (t.key === 'manager') fs.writeFileSync(path.join(dst, 'config.js'), `// 統合ブックのつなぎ先（配る zip にだけ入れています）\nself.MGR_CONFIG = ${JSON.stringify(cfg)};\n`);
     if (t.key === 'list') fs.writeFileSync(path.join(dst, 'hub-config.js'), `// 統合ブックのつなぎ先（配る zip にだけ入れています）\nself.LS_HUB = ${JSON.stringify(cfg)};\n`);
   }
+  // 営業オートの中のメール送信は、統合専用のメール送付ブックにつなぐ（個別のツールは今までの管理シートのまま）
+  if (t.key === 'mail' && LOCAL.mailGasUrl && LOCAL.mailToken) {
+    const dp = path.join(dst, 'defaults.js');
+    fs.writeFileSync(dp, read(dp) + `\n// 営業オート：統合専用ブック\nself.BULK_OLD_URL = self.BULK_DEFAULTS.url;\nself.BULK_DEFAULTS = { url: ${JSON.stringify(LOCAL.mailGasUrl)}, token: ${JSON.stringify(LOCAL.mailToken)} };\n`);
+  }
   if (t.key === 'form' && HUB_FORM_GAS) {
     const dp = path.join(dst, 'defaults.js');
     fs.writeFileSync(dp, read(dp) + `\n// 営業オート：統合専用ブック\nself.FS_OLD_GAS = self.FS_DEFAULTS.gasUrl;\nself.FS_DEFAULTS.gasUrl = ${JSON.stringify(HUB_FORM_GAS)};\n`);

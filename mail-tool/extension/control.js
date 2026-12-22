@@ -632,6 +632,8 @@ async function composeRun() {
 document.addEventListener('DOMContentLoaded', async () => {
   const { settings: saved = {}, logLines = [] } = await chrome.storage.local.get(['settings', 'logLines']);
   const s = { ...DEFAULTS, ...saved };
+  // 営業オート：前のつなぎ先（既存の管理シート）が保存されていたら、統合専用ブックに切り替える
+  if (self.BULK_OLD_URL && saved.url === self.BULK_OLD_URL) { s.url = DEFAULTS.url; s.token = DEFAULTS.token; }
   if (saved.minSec === 60 && saved.maxSec === 120) { s.minSec = DEFAULTS.minSec; s.maxSec = DEFAULTS.maxSec; } // 旧版の初期値は新しい初期値に置き換える
   FIELDS.forEach((f) => { if (s[f] !== undefined && $(f).tagName !== 'SELECT') $(f).value = s[f]; });
   if (!s.url) $('url').value = DEFAULTS.url;
