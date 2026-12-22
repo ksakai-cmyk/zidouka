@@ -66,11 +66,31 @@ test('振り分け：案件タブに無い案件は要確認', () => {
 });
 test('振り分け：OFZA の NG は除外、判定不可は1回確認し直してだめなら除外（設定で要確認に残す）、未確認は待ち', () => {
   assert.strictEqual(G.decideRoute_(Object.assign({}, base, { 'OFZA確認': '成約済みNG' }), cfg, {}).state, '除外');
-  const d1 = G.decideRoute_(Object.assign({}, base, { 'OFZA確認': '判定不可NG' }), cfg, {});
+  // 読み込みの失敗など一時的な理由は1回確認し直す。OFZA の中身が理由（送付の記録に日付がない等）なら確認し直さずに除外（v1.10）
+  const tmp = '【OFZAツール】判定：判定不可NG\n理由：判定に必要な登録を読み込めませんでした';
+  const d1 = G.decideRoute_(Object.assign({}, base, { 'OFZA確認': '判定不可NG', 'OFZA照合メモ': tmp }), cfg, {});
   assert.deepStrictEqual([d1.state, d1.recheck], ['OFZA待ち', true]);
-  assert.strictEqual(G.decideRoute_(Object.assign({}, base, { 'OFZA確認': '判定不可NG', 'OFZA確認し直し': 1 }), cfg, {}).state, '除外');
+  assert.strictEqual(G.decideRoute_(Object.assign({}, base, { 'OFZA確認': '判定不可NG', 'OFZA照合メモ': tmp, 'OFZA確認し直し': 1 }), cfg, {}).state, '除外');
+  const d2 = G.decideRoute_(Object.assign({}, base, { 'OFZA確認': '判定不可NG', 'OFZA照合メモ': '【OFZAツール】判定：判定不可NG\n理由：判定不可：送付の記録1（備考【MV】）は日付が書かれていない' }), cfg, {});
+  assert.deepStrictEqual([d2.state, !!d2.recheck], ['除外', false]);
+  assert.ok(/日付が書かれていない/.test(d2.reason));
   assert.strictEqual(G.decideRoute_(Object.assign({}, base, { 'OFZA確認': '判定不可NG' }), Object.assign({}, cfg, { 'OFZAで判定できないとき': '要確認に残す' }), {}).state, '要確認');
   assert.strictEqual(G.decideRoute_(Object.assign({}, base, { 'OFZA確認': '' }), cfg, {}).state, 'OFZA待ち');
+});
+test('リストの連絡方法：希望の手段を先にする・最優先の連絡先を URL とメールに振り分ける', () => {
+  const both = Object.assign({}, base, { 'OFZA確認': 'ofza問題なし', 'メールアドレス': 'info@a.jp', '問い合わせURL': 'https://a.jp/contact/' });
+  const d0 = G.decideRoute_(both, cfg, {});
+  assert.strictEqual(Array.from(d0.channels)[0], 'フォーム');
+  const d1 = G.decideRoute_(Object.assign({}, both, { '希望の手段': 'メール' }), cfg, {});
+  assert.deepStrictEqual(Array.from(d1.channels).slice(0, 2), ['メール', 'フォーム']);
+  const d2 = G.decideRoute_(Object.assign({}, both, { 'メールアドレス': '', '希望の手段': 'メール' }), cfg, {});
+  assert.strictEqual(Array.from(d2.channels)[0], 'フォーム');
+  const r1 = G.fillContact_({ '_最優先': 'https://a.jp/contact/', '希望の手段': '問い合わせ' });
+  assert.deepStrictEqual([r1['問い合わせURL'], r1['希望の手段'], r1['_最優先']], ['https://a.jp/contact/', 'フォーム', undefined]);
+  const r2 = G.fillContact_({ '_最優先': 'info@b.jp', '希望の手段': 'メール' });
+  assert.deepStrictEqual([r2['メールアドレス'], r2['希望の手段']], ['info@b.jp', 'メール']);
+  const r3 = G.fillContact_({ '_最優先': 'https://x.jp/form', '問い合わせURL': 'https://x.jp/other' });
+  assert.strictEqual(r3['問い合わせURL'], 'https://x.jp/other');
 });
 test('振り分け：手動指定は成約済みには効かない・判定不可には効く', () => {
   assert.strictEqual(G.decideRoute_(Object.assign({}, base, { 'OFZA確認': '成約済みNG', '手動指定': 'メール' }), cfg, {}).state, '除外');
@@ -702,5 +722,32 @@ test('合言葉は初期設定で作られ、リポジトリには入ってい�
   ['manager/background.js', 'manager/config.js', 'list-scraper/background.js', 'hub/Code.gs'].forEach((f) => assert.ok(!/[0-9a-f]{32}/.test(fs.readFileSync(path.join(__dirname, '..', '..', f), 'utf8')), f + ' に合言葉らしい値があります'));
 });
 
+
+test('OFZA 照合ツールが飛ばした会社は、30分たったら要確認に回す（ほかの会社は待たずに進む）（v1.10）', () => {
+  const r0 = E.importRecords_([{ '会社名': '飛ばし1社', 'HP': 'https://skip1.example.jp/', '電話番号': '03-9191-0001', 'メールアドレス': 'a@skip1.example.jp' },
+    { '会社名': '飛ばし2社', 'HP': 'https://skip2.example.jp/', '電話番号': '03-9191-0002', 'メールアドレス': 'a@skip2.example.jp' }], '全ジャンル');
+  assert.strictEqual(r0.added, 2);
+  E.run_();
+  const mt0 = E.masterTable_();
+  mt0.rows.filter((r) => /^飛ばし/.test(r.get('会社名'))).forEach((r) => { r.set('状況', 'OFZA待ち'); r.set('流し方', '送付まで'); });
+  mt0.flush();
+  E.run_();
+  const id1 = byName('飛ばし1社')['管理ID'], id2 = byName('飛ばし2社')['管理ID'];
+  const r1 = ofzaRowOf(id1), r2 = ofzaRowOf(id2);
+  assert.ok(r1 > 0 && r2 > r1, '2社とも OFZA確認タブへ（1社目が上）');
+  // まだ30分たっていない：待つ
+  ofza.put(r2, colIndex('BM'), '送付1月以内NG'); ofza.put(r2, colIndex('AH'), new Date()); ofza.put(r2, colIndex('AF'), '【OFZAツール】判定：送付1月以内NG');
+  E.run_();
+  assert.strictEqual(byName('飛ばし1社')['状況'], 'OFZA待ち');
+  assert.strictEqual(byName('飛ばし2社')['状況'], '除外', '結果の出た会社は待たずに進む');
+  // 1社目を渡したのが40分前で、その後に下の行の結果が出ている → ツールが飛ばした
+  const mt = E.masterTable_();
+  mt.rows.find((r) => r.get('管理ID') === id1).set('最終更新', new Date(Date.now() - 40 * 60000));
+  mt.flush();
+  const res = E.run_();
+  assert.ok(/飛ばした 1件を要確認に/.test(res), res);
+  assert.strictEqual(byName('飛ばし1社')['状況'], '要確認');
+  assert.ok(/飛ばして/.test(byName('飛ばし1社')['理由・メモ']));
+});
 console.log(`\n${pass} 件 OK / ${fail} 件 NG`);
 process.exit(fail ? 1 : 0);

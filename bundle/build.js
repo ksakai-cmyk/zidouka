@@ -28,7 +28,7 @@ function copyDir(src, dst) {
 const read = (p) => fs.readFileSync(p, 'utf8');
 
 // 統合専用のフォーム送信ブックのウェブアプリURL（公開リポジトリには置かず、bundle/local.json か環境変数で渡す）
-const LOCAL = (() => { try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'local.json'), 'utf8')); } catch (e) { return {}; } })();
+const LOCAL = (() => { if (process.env.NO_LOCAL) return {}; try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'local.json'), 'utf8')); } catch (e) { return {}; } })();
 const HUB_FORM_GAS = process.env.HUB_FORM_GAS || LOCAL.formGasUrl || '';
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });

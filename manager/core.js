@@ -31,7 +31,7 @@ var MGR = (function () {
   }
 
   // 貼ったリストの列の対応付け：統合ブックの項目と、見出しから推測するための別名（統合ブックの IMPORT_ALIASES と同じ考え方）
-  const FIELDS = ['会社名', 'HP', '電話番号', 'メールアドレス', '問い合わせURL', '問い合わせの種類', 'Instagram', '所在地', '種類', '法人名', '営業お断り', '案件'];
+  const FIELDS = ['会社名', 'HP', '電話番号', 'メールアドレス', '問い合わせURL', '最優先の連絡先', '連絡方法', '問い合わせの種類', 'Instagram', '所在地', '種類', '法人名', '営業お断り', '案件'];
   const FIELD_ALIASES = {
     '会社名': ['クリニック名・会社名', '会社名', '店舗名', '店名', '名前', '顧客名', '施設名', '医院名'],
     'HP': ['URL', 'HP', 'ホームページ', '公式サイト', 'HP（トップURL）', 'サイト'],
@@ -45,6 +45,8 @@ var MGR = (function () {
     '法人名': ['法人名'],
     '営業お断り': ['営業お断り'],
     '案件': ['案件'],
+    '最優先の連絡先': ['最優先の連絡先', '優先連絡先', '優先の連絡先'],
+    '連絡方法': ['連絡方法', 'アプローチ方法', '送る手段', '希望の手段'],
   };
   const nzh = (s) => String(s || '').normalize('NFKC').replace(/\s+/g, '').toLowerCase();
   function guessField(header) {
@@ -54,10 +56,50 @@ var MGR = (function () {
     for (const f of FIELDS) if (FIELD_ALIASES[f].some((a) => nzh(a).length >= 2 && h.includes(nzh(a)))) return f;
     return '';
   }
+  // 見出しの並び全体から推測（同じ項目は1つの列にだけ：名前がそのまま同じ列 → 含む列の順。v2.8）
+  function guessAll(headers) {
+    const out = {}, used = new Set();
+    for (const h of headers) { const n = nzh(h); const f = FIELDS.find((x) => !used.has(x) && FIELD_ALIASES[x].some((a) => nzh(a) === n)); if (n && f) { out[h] = f; used.add(f); } }
+    for (const h of headers) { if (out[h] != null) continue; const n = nzh(h); const f = n ? FIELDS.find((x) => !used.has(x) && FIELD_ALIASES[x].some((a) => nzh(a).length >= 2 && n.includes(nzh(a)))) : ''; out[h] = f || ''; if (f) used.add(f); }
+    return out;
+  }
+  // 「連絡方法」の値 → 送る手段（フォーム／メール／DM）。統合ブックの wantChannel_ と同じ
+  function wantChannel(v) {
+    v = String(v || '').trim();
+    if (!v) return '';
+    if (/メール|mail/i.test(v)) return 'メール';
+    if (/DM|インスタ|instagram/i.test(v)) return 'DM';
+    if (/問い?合わ?せ|フォーム|form/i.test(v)) return 'フォーム';
+    return '';
+  }
+  // このリストの送る手段：'列' ＝連絡方法の列どおり／'メール' ＝メールアドレスがある会社はメールを先に／'フォーム'／'' ＝案件の順番どおり
+  const PREFERS = [['', '案件の手段の順番どおり'], ['列', '「連絡方法」の列どおり'], ['メール', 'メールアドレスがある会社はメールを先に'], ['フォーム', '問い合わせフォームを先に']];
+  function guessPrefer(mapping) {
+    const fs = Object.values(mapping || {});
+    if (fs.includes('連絡方法')) return '列';
+    if (fs.includes('メールアドレス') || fs.includes('最優先の連絡先')) return 'メール';
+    return '';
+  }
   // 表（1行目が見出し）を、列ごとの対応（{見出し: 項目 か ''}）で、統合ブックの項目名の行に直す
-  function applyMapping(rows, mapping) {
-    return rows.map((r) => { const o = {}; Object.keys(mapping).forEach((h) => { const f = mapping[h]; if (f && r[h] != null && String(r[h]).trim() !== '') o[f] = o[f] ? o[f] : String(r[h]).trim(); }); return o; })
-      .filter((o) => o['会社名'] || o['HP']);
+  function applyMapping(rows, mapping, prefer) {
+    return rows.map((r) => {
+      const o = {}; Object.keys(mapping).forEach((h) => { const f = mapping[h]; if (f && r[h] != null && String(r[h]).trim() !== '') o[f] = o[f] ? o[f] : String(r[h]).trim(); });
+      // 最優先の連絡先：メールならメールアドレス、URL なら問い合わせURL（Instagram の URL は Instagram）へ（入っていない欄にだけ）
+      const pc = o['最優先の連絡先']; delete o['最優先の連絡先'];
+      if (pc) {
+        const em = pc.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/);
+        if (em && !/^https?:/i.test(pc)) { if (!o['メールアドレス']) o['メールアドレス'] = em[0]; }
+        else if (/^https?:\/\//i.test(pc)) { if (/instagram\.com\//i.test(pc)) { if (!o['Instagram']) o['Instagram'] = pc; } else if (!o['問い合わせURL']) o['問い合わせURL'] = pc; }
+      }
+      // 送る手段：列どおり／メール優先／フォーム優先（使える連絡先がある会社だけ）
+      const col = wantChannel(o['連絡方法']); delete o['連絡方法'];
+      let want = '';
+      if (prefer === '列') want = col;
+      else if (prefer === 'メール') want = o['メールアドレス'] ? 'メール' : col;
+      else if (prefer === 'フォーム') want = (o['問い合わせURL'] || o['HP']) ? 'フォーム' : col;
+      if (want) o['希望の手段'] = want;
+      return o;
+    }).filter((o) => o['会社名'] || o['HP']);
   }
   // 対応付けの確認：会社名か HP がない・空きが多い列を知らせる
   function checkMapping(rows, mapping) {
@@ -93,7 +135,7 @@ var MGR = (function () {
   const MODES = ['OFZA〜送付まで（一括）', 'OFZA〜本文作成まで（送付は待つ）', '準備済みを送付', 'OFZAに記載のみ（送付は待つ）', '記載済みを送付'];
   const KIND = { [MODES[0]]: 'all', [MODES[1]]: 'prep', [MODES[2]]: 'send', [MODES[3]]: 'record', [MODES[4]]: 'sendonly' };
   const ORDERS = ['古い順', '新しい順'];
-  const CMD_LABEL = { composeThenSend: '本文作成 → 送信', both: '本文作成 → 送付', compose: '本文作成', send: '送信', dm: 'Instagram DM（入力のみ・送信は人が押す）', followup: '追撃メールの送付', record: 'OFZA への送付の記載' };
+  const CMD_LABEL = { composeThenSend: '本文作成 → 送信', both: '本文作成 → 送付', compose: '本文作成', send: '送信', dm: 'Instagram DM（入力のみ・送信は人が押す）', followup: '追撃メールの送付', record: 'OFZA への送付の記載', runNow: 'OFZA 照合' };
 
   // 各ツールにやってもらう順番
   // all ＝ 本文作成 → OFZA に記載 → 記載できた会社だけ送信、prep ＝ 本文作成だけ、send ＝ OFZA に記載 → 送信（本文はできている）
@@ -139,11 +181,74 @@ var MGR = (function () {
     const since = now - (step.startedAt != null ? step.startedAt : now);
     if (step.tool === 'form') return since > 15000 && !status.sending && !status.composing && !status.chainSend && !status.dm;
     if (step.tool === 'mail') return !!(status.last && status.last.state === 'done' && status.last.at >= (step.startedAt || 0) - 5000);
+    if (step.tool === 'ofza' && step.cmd === 'runNow') return since > 10000 && !status.running;
     if (step.tool === 'ofza' && step.cmd === 'record') {
       const r = status.record;
       return !!(r && r.at >= (step.recordAt || 0) && /^(done|error|busy)$/.test(r.state));
     }
     return true;
+  }
+
+  // ---- 並行に進める（v2.8）：全員の確認を待たず、空いたツールから、その時できる仕事をする ----
+  // 流し方 → やる仕事（OFZA の確認は、確認中の会社がいれば常にする）
+  const WANTS = { all: { compose: 1, record: 1, send: 1 }, prep: { compose: 1 }, send: { record: 1, send: 1 }, record: { record: 1 }, sendonly: { send: 1 } };
+  function mergeWants(a, b) { const o = Object.assign({}, a || {}); Object.keys(b || {}).forEach((k) => { if (b[k]) o[k] = 1; }); return o; }
+  // 統合ブックの件数（案件ごと）から、仕事の残り
+  function workOf(ankens, anken) {
+    const k = ['waiting', 'composeForm', 'composeMail', 'composeDm', 'recordable', 'sendForm', 'sendMail', 'sendDm'];
+    const o = {}; k.forEach((x) => { o[x] = sumOf(ankens, anken, x); });
+    return o;
+  }
+  // ツールが手を空けているか。active は管理ツールが出した最後の指示
+  function toolBusy(tool, status, active, now) {
+    if (active && !active.done && now - (active.startedAt || 0) < 20000) return true; // 出したばかり（まだ状態に出ていない）
+    if (!status || !status.ok) return true; // 届かないツールには指示を出さない
+    if (tool === 'form') return !!(status.sending || status.composing || status.chainSend || status.dm);
+    if (tool === 'mail') return !!(status.last && status.last.state === 'running' && now - (status.last.at || 0) < 3 * 3600000);
+    if (tool === 'ofza') {
+      const r = status.record;
+      return !!(status.running || (r && /^(starting|running)$/.test(r.state) && now - (r.at || 0) < 2 * 3600000));
+    }
+    return false;
+  }
+  // 仕事ごとの「進まない」の判定：同じ仕事を終えても件数が減らなければ、件数が変わるまで出さない（同じ指示を繰り返さない）
+  const STUCK_KEY = { 'ofza:runNow': 'waiting', 'ofza:record': 'recordable', 'form:compose': ['composeForm', 'composeDm'], 'form:send': 'sendForm', 'mail:compose': 'composeMail', 'mail:send': 'sendMail' };
+  function countFor(key, work) { const k = STUCK_KEY[key]; return (Array.isArray(k) ? k : [k]).reduce((n, x) => n + (Number(work[x]) || 0), 0); }
+  function isStuck(job, key, work) { const s = (job.stuck || {})[key]; return !!(s && s.count === countFor(key, work)); }
+  // 次に出す指示（ツールごとに最大1つ）。sheets は各ツールの案件シート
+  function planPipe(job, work, busy, now) {
+    const w = job.wants || {};
+    const out = [];
+    const pick = (tool, cmd, sheet, extra) => { const key = tool + ':' + cmd; if (STUCK_KEY[key] && isStuck(job, key, work)) return false; out.push(Object.assign({ tool, cmd, sheet, key }, extra || {})); return true; };
+    const sheet = (k) => ((job.sheets || {})[k] || [])[0] || '統合ブック';
+    if (!busy.ofza) {
+      const canCheck = work.waiting > 0 && !isStuck(job, 'ofza:runNow', work);
+      const canRecord = w.record && work.recordable > 0 && !isStuck(job, 'ofza:record', work);
+      // 確認と記載はどちらも OFZA の画面を使うので1つずつ。両方あるときは交互（記載が後回しにならないよう、確認は1回分ずつ）
+      if (canRecord && (!canCheck || job.lastOfza === 'runNow')) pick('ofza', 'record', '統合ブック');
+      else if (canCheck) pick('ofza', 'runNow', '', { maxRounds: canRecord ? 1 : 100 });
+    }
+    if (!busy.form) {
+      if (w.compose && !job.noCompose && work.composeForm + work.composeDm > 0 && pick('form', 'compose', sheet('form'))) { /* 本文作成 */ }
+      else if (w.send && work.sendForm > 0 && pick('form', 'send', sheet('form'))) { /* 送信 */ }
+      else if (w.send && work.sendDm > 0 && now - (job.dmAt || 0) > 30 * 60000) out.push({ tool: 'form', cmd: 'dm', sheet: sheet('dm'), key: 'form:dm', noWait: true });
+    }
+    if (!busy.mail) {
+      if (w.compose && !job.noCompose && work.composeMail > 0 && pick('mail', 'compose', sheet('mail'))) { /* 本文作成 */ }
+      else if (w.send && work.sendMail > 0) pick('mail', 'send', sheet('mail'));
+    }
+    return out;
+  }
+  // 残っている仕事（進まなくなった仕事は、長く進まなければ数えない）
+  function pendingWork(job, work, now, stuckMs) {
+    const w = job.wants || {};
+    const live = (key) => { const s = (job.stuck || {})[key]; return countFor(key, work) > 0 && !(s && s.count === countFor(key, work) && now - s.since > stuckMs); };
+    const left = [];
+    if (live('ofza:runNow')) left.push('ofza:runNow');
+    if (w.compose && !job.noCompose) { if (live('form:compose')) left.push('form:compose'); if (live('mail:compose')) left.push('mail:compose'); }
+    if (w.record && live('ofza:record')) left.push('ofza:record');
+    if (w.send) { if (live('form:send')) left.push('form:send'); if (live('mail:send')) left.push('mail:send'); }
+    return left;
   }
 
   // 見張り：進み具合（統合ブックの段階の件数と、いまの手順）が変わらないまま limitMs たったら true
@@ -164,6 +269,6 @@ var MGR = (function () {
     return list[0] || null;
   }
 
-  return { FIELDS, guessField, applyMapping, checkMapping, TOOLS, MODES, KIND, ORDERS, stalled, CMD_LABEL, buildSteps, followupSteps, followupTime, stepDone, sumOf, refillTarget, cmpVer, pickTools, parseTable };
+  return { guessAll, wantChannel, PREFERS, guessPrefer, WANTS, mergeWants, workOf, toolBusy, planPipe, pendingWork, countFor, STUCK_KEY, FIELDS, guessField, applyMapping, checkMapping, TOOLS, MODES, KIND, ORDERS, stalled, CMD_LABEL, buildSteps, followupSteps, followupTime, stepDone, sumOf, refillTarget, cmpVer, pickTools, parseTable };
 })();
 if (typeof module !== 'undefined') module.exports = MGR;

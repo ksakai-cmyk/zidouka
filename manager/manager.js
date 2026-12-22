@@ -86,9 +86,20 @@ async function renderJob() {
   const { mgr_job: j, mgr_log: logs = [] } = await chrome.storage.local.get(['mgr_job', 'mgr_log']);
   $('log').innerHTML = logs.slice(0, 120).map((l) => `<li class="${l.warn ? 'warn' : ''}"><span class="mut">${fmt(l.at)}</span>　${esc(l.text)}</li>`).join('');
   const running = j && j.phase !== 'done';
-  $('btn-start').disabled = !!running;
+  $('btn-start').disabled = !!(running && !j.pipe);
+  $('btn-start').textContent = running && j.pipe ? '実行中の流れに足す' : '実行';
   $('btn-stop').disabled = !running;
   if (!j) { $('job').innerHTML = ''; return; }
+  if (j.pipe) {
+    const w = j.work || {};
+    const n = (x) => Number(x || 0).toLocaleString();
+    const st = running ? '並行で進めています' : j.stopped ? '止めました' : '終わりました';
+    const tools = (j.doing || []).map((d) => `<li class="${d.busy ? 'cur' : 'mut'}">${esc(d.label)}：${d.busy ? esc(d.cmd || '動いています') : '空き'}</li>`).join('');
+    const left = `OFZA 確認中 ${n(w.waiting)}・本文作成待ち（フォーム ${n(w.composeForm)}・メール ${n(w.composeMail)}・DM ${n(w.composeDm)}）・記載待ち ${n(w.recordable)}・送付待ち（フォーム ${n(w.sendForm)}・メール ${n(w.sendMail)}・DM ${n(w.sendDm)}）`;
+    $('job').innerHTML = `<div><b>${esc(j.anken)}${j.list ? `（リスト：${esc(j.list)}）` : ''}・${n(j.count)}件・${esc(j.mode)}</b>　<span class="${running ? '' : 'mut'}">${st}</span>　<span class="mut">${fmt(j.startedAt)} 開始</span></div>`
+      + `<div class="mut">${esc(left)}</div>` + (tools ? `<ul class="steps">${tools}</ul>` : '') + (j.stuckNote ? `<div class="warn">${esc(j.stuckNote)}（理由は記録と、統合ブックの「要確認」で分かります）</div>` : '');
+    return;
+  }
   const phase = j.phase === 'ofza' ? `OFZA 照合を待っています${j.waitingLeft ? `（残り ${j.waitingLeft.toLocaleString()}件）` : ''}` : j.phase === 'tools' ? '各ツールで本文作成・送付をしています' : j.stopped ? '止めました' : '終わりました';
   const steps = (j.steps || []).map((s, i) => `<li class="${s.done ? 'done' : i === j.i ? 'cur' : ''}">${esc(MGR.TOOLS[s.tool].label)}「${esc(s.sheet)}」：${esc(MGR.CMD_LABEL[s.cmd])}</li>`).join('');
   $('job').innerHTML = `<div><b>${esc(j.anken)}${j.list ? `（リスト：${esc(j.list)}）` : ''}・${Number(j.count).toLocaleString()}件・${esc(j.mode)}</b>　<span class="${running ? '' : 'mut'}">${phase}</span>　<span class="mut">${fmt(j.startedAt)} 開始</span></div>` + (steps ? `<ol class="steps">${steps}</ol>` : '');
@@ -162,6 +173,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   // ---------- 貼ったリストの列の対応付け ----------
   let mapRows = [], mapHeads = [];
   const readMapping = () => { const m = {}; document.querySelectorAll('#mapTable select[data-h]').forEach((s) => { m[s.dataset.h] = s.value; }); return m; };
+  // このリストの送る手段：列の選び方から推測（人が選び直したら、それを使う）
+  let preferTouched = false;
+  const setPrefer = (reset) => { if (reset) preferTouched = false; if (!preferTouched) $('mapPrefer').value = MGR.guessPrefer(readMapping()); };
   const showWarn = () => { const w = MGR.checkMapping(mapRows, readMapping()); $('mapWarn').innerHTML = w.map((x) => `<li>${esc(x)}</li>`).join(''); return w; };
   async function loadTpls() {
     const { mgr_mapTpl: t } = await chrome.storage.local.get('mgr_mapTpl');
@@ -175,15 +189,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     const tpls = await loadTpls();
     const tpl = tpls[$('mapTpl').value] || null;
     const opt = (sel) => ['<option value="">使わない</option>'].concat(MGR.FIELDS.map((f) => `<option${f === sel ? ' selected' : ''}>${esc(f)}</option>`)).join('');
-    const pick = (h) => (tpl && h in tpl ? tpl[h] : MGR.guessField(h));
+    const guessed = MGR.guessAll(mapHeads);
+    const pick = (h) => (tpl && h in tpl ? tpl[h] : guessed[h]);
     $('mapTable').innerHTML = '<tr>' + mapHeads.map((h) => `<th>${esc(h)}<br><select data-h="${esc(h)}">${opt(pick(h))}</select></th>`).join('') + '</tr>' +
       mapRows.slice(0, 5).map((r) => '<tr>' + mapHeads.map((h) => `<td>${esc(String(r[h] || '').slice(0, 40))}</td>`).join('') + '</tr>').join('');
     $('mapBox').hidden = false;
-    $('mapTable').querySelectorAll('select').forEach((s) => { s.onchange = showWarn; });
+    $('mapTable').querySelectorAll('select').forEach((s) => { s.onchange = () => { showWarn(); setPrefer(); }; });
+    $('mapPrefer').innerHTML = MGR.PREFERS.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
+    setPrefer(true);
     showWarn();
     return true;
   }
   $('btn-preview').onclick = preview;
+  $('mapPrefer').onchange = () => { preferTouched = true; };
   $('impText').addEventListener('change', () => { $('mapBox').hidden = true; });
   $('mapTpl').onchange = async () => { const keep = $('mapTpl').value; await preview(); $('mapTpl').value = keep; };
   $('btn-mapSave').onclick = async () => {
@@ -202,7 +220,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if ($('mapBox').hidden) { if (await preview()) $('impMsg').textContent = '列の対応を確かめて、もう一度「このリストに入れる」を押してください'; return; }
     const w = showWarn();
     if (w.some((x) => /選んでください/.test(x))) { $('impMsg').textContent = w[0]; return; }
-    const rows = MGR.applyMapping(mapRows, readMapping());
+    const rows = MGR.applyMapping(mapRows, readMapping(), $('mapPrefer').value);
     if (!rows.length) { $('impMsg').textContent = '入れられる行がありません（会社名か HP の列を選んでください）'; return; }
     $('btn-import').disabled = true;
     let added = 0, skipped = 0;

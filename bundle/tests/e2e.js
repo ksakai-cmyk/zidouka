@@ -170,9 +170,8 @@ const server = https.createServer({ cert: fs.readFileSync(CERT), key: fs.readFil
     assert.ok(r.ok, JSON.stringify(r));
     assert.ok(/リスト「スクレイピング」の未対応から 3件を送付まで流しました/.test(r.result), r.result);
     const job = await page.evaluate(() => chrome.storage.local.get('mgr_job').then((x) => x.mgr_job));
-    assert.strictEqual(job.phase, 'ofza');
-    const logs = await page.evaluate(() => chrome.storage.local.get('mgr_log').then((x) => x.mgr_log.map((l) => l.text)));
-    assert.ok(logs.some((t) => /OFZA 照合：残りがなくなるまで照合を始めました|OFZA 照合を始められません/.test(t)), logs.slice(0, 5).join(' / '));
+    assert.strictEqual(job.phase, 'pipe');
+    await until(async () => { const logs = await page.evaluate(() => chrome.storage.local.get('mgr_log').then((x) => x.mgr_log.map((l) => l.text))); return logs.some((t) => /OFZA 照合.*OFZA 照合を(始めました|始められません)/.test(t)); }, 15000, 'OFZA 照合への指示');
     assert.ok(calls.some((c) => c.action === 'release' && c.ok));
   });
 
@@ -182,17 +181,17 @@ const server = https.createServer({ cert: fs.readFileSync(CERT), key: fs.readFil
     await until(() => { let n = 0; for (let r = 2; r <= o.getLastRow(); r++) if (o.cell(r, 8)) n++; return n >= 3; }, 15000, 'OFZA確認タブに3社');
     for (let r = 2; r <= o.getLastRow(); r++) if (o.cell(r, 8)) { o.put(r, 65, 'ofza問題なし'); o.put(r, 32, '照合済み'); }
     // 1分ごとの見回りを待たずに進める
-    for (let i = 0; i < 6; i++) {
-      const ph = await page.evaluate(() => chrome.storage.local.get('mgr_job').then((x) => x.mgr_job.phase));
-      if (ph === 'tools' && i > 2) break;
+    let job;
+    for (let i = 0; i < 8; i++) {
+      job = await page.evaluate(() => chrome.storage.local.get('mgr_job').then((x) => x.mgr_job));
+      if (job.active && job.active.form && job.active.form.cmd === 'compose') break;
       await page.evaluate(() => chrome.alarms.create('mgr-tick', { when: Date.now() + 10, periodInMinutes: 1 }));
       await sleep(2500);
     }
-    const job = await page.evaluate(() => chrome.storage.local.get('mgr_job').then((x) => x.mgr_job));
-    assert.strictEqual(job.phase, 'tools', JSON.stringify(job).slice(0, 300));
+    assert.strictEqual(job.phase, 'pipe', JSON.stringify(job).slice(0, 300));
     let n = 0; for (let r = 2; r <= fs1.getLastRow(); r++) if (/^テスト/.test(fs1.cell(r, 1) || '')) n++;
     assert.strictEqual(n, 3, 'フォーム送信ツールのタブに3社：' + JSON.stringify(G.masterTable_().rows.filter((r) => /^テスト/.test(r.get('会社名'))).map((r) => [r.get('会社名'), r.get('リスト'), r.get('状況'), r.get('送る手段'), r.get('フォーム'), r.get('理由・メモ'), r.get('OFZA確認')])));
-    assert.ok(job.steps[0] && job.steps[0].tool === 'form' && job.steps[0].cmd === 'compose' && job.steps[0].startedAt, JSON.stringify(job.steps));
+    assert.ok(job.active.form && job.active.form.cmd === 'compose' && job.active.form.startedAt, JSON.stringify(job.active));
     const logs = await page.evaluate(() => chrome.storage.local.get('mgr_log').then((x) => x.mgr_log.map((l) => l.text)));
     assert.ok(logs.some((t) => /フォーム・DM 送信「統合ブック」の本文作成を(始めました|始められません)/.test(t)), logs.slice(0, 6).join(' / '));
   });
@@ -220,7 +219,7 @@ const server = https.createServer({ cert: fs.readFileSync(CERT), key: fs.readFil
     const at = Date.now();
     await op.evaluate((at) => chrome.storage.local.set({ auto_record: { state: 'done', at, recorded: 1, planned: 2, held: 0 } }), at);
     await op.close();
-    await page.evaluate((at) => chrome.storage.local.get('mgr_job').then((x) => { const j = x.mgr_job; j.steps = [{ tool: 'ofza', cmd: 'record', sheet: '統合ブック', startedAt: at - 1000, recordAt: at }]; j.i = 0; j.round = 3; return chrome.storage.local.set({ mgr_job: j }); }), at);
+    await page.evaluate((at) => chrome.storage.local.get('mgr_job').then((x) => { const j = x.mgr_job; j.active = j.active || {}; j.active.ofza = { tool: 'ofza', cmd: 'record', key: 'ofza:record', sheet: '統合ブック', startedAt: at - 30000, recordAt: at, before: 2 }; return chrome.storage.local.set({ mgr_job: j }); }), at);
     await page.evaluate(() => chrome.alarms.create('mgr-tick', { when: Date.now() + 10, periodInMinutes: 1 }));
     await until(() => calls.some((c) => c.action === 'recordDone'), 15000, '統合ブックへの recordDone');
     await sleep(2500);

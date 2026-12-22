@@ -105,9 +105,12 @@ async function syncTools(st) {
 }
 
 // ---------- 実行（案件・件数・流し方） ----------
+// v2.8：全員の OFZA 確認を待たず、終わった会社から本文作成・記載・送付へ進める（空いたツールから並行に）。
+// 実行中でも次の指示を足せる（統合ブックが会社ごとに流し方を覚えているので、指示はまとめて1つの流れで進める）
 async function startJob({ anken, list, count, mode, order }) {
   const cur = await get('mgr_job');
-  if (cur && cur.phase !== 'done') return { ok: false, error: '実行中の指示があります。終わるか「止める」を押してから始めてください' };
+  const running = cur && cur.phase !== 'done';
+  if (running && !cur.pipe) return { ok: false, error: '追撃メールの送付中です。終わってから始めてください' };
   const kind = MGR.KIND[mode];
   if (!kind) return { ok: false, error: '流し方を選んでください' };
   let r;
@@ -116,17 +119,27 @@ async function startJob({ anken, list, count, mode, order }) {
   await log(`統合ブック：${r.result}`);
   // 1件も流れなかったら、ツールは動かさない（「終わりました」と出て何もしていない、を防ぐ）
   if (r.released === 0) return { ok: false, error: '流せる会社が 0件でした：' + r.result };
-  const job = { anken, list: list && list !== 'すべて' ? list : '', count, released: r.released, mode, kind, sheets: r.sheets || {}, noCompose: r.compose === '人に頼む', startedAt: Date.now(), round: 0, dispatched: false,
-    phase: kind === 'all' || kind === 'prep' ? 'ofza' : 'tools', steps: [], i: 0, ofzaSince: Date.now() };
-  if (job.phase === 'tools') job.steps = MGR.buildSteps(kind, job.sheets, { noCompose: job.noCompose });
-  await set({ mgr_job: job, mgr_watch: null });
-  if (job.phase === 'ofza') {
-    const o = await tool('ofza', 'runNow');
-    await log(o.ok ? 'OFZA 照合：残りがなくなるまで照合を始めました' : 'OFZA 照合を始められません：' + o.error, !o.ok);
+  let job;
+  if (running) {
+    job = cur;
+    job.wants = MGR.mergeWants(job.wants, MGR.WANTS[kind]);
+    if (job.anken !== anken) job.anken = 'すべて';
+    if ((job.list || '') !== (list && list !== 'すべて' ? list : '')) job.list = '';
+    job.count = Number(job.count || 0) + Number(count || 0);
+    job.released = Number(job.released || 0) + Number(r.released || 0);
+    job.mode = job.mode === mode ? mode : '複数の指示';
+    job.orders = (job.orders || []).concat([{ at: Date.now(), anken, list: list || 'すべて', count, mode, released: r.released }]);
+    job.stuck = {};
+    if (r.sheets) job.sheets = r.sheets;
+    await log(`実行中の流れに足しました（${anken}・${mode}・${r.released}件）`);
+  } else {
+    job = { pipe: true, anken, list: list && list !== 'すべて' ? list : '', count, released: r.released, mode, kind, wants: Object.assign({}, MGR.WANTS[kind]), sheets: r.sheets || {},
+      noCompose: r.compose === '人に頼む', startedAt: Date.now(), phase: 'pipe', active: {}, stuck: {}, orders: [{ at: Date.now(), anken, list: list || 'すべて', count, mode, released: r.released }] };
   }
+  await set({ mgr_job: job, mgr_watch: null });
   await ensureAlarm();
   tick();
-  return { ok: true, result: r.result };
+  return { ok: true, result: r.result + (running ? '（実行中の流れに足しました）' : '') };
 }
 
 // 追撃：統合ブックで「追撃の日を過ぎた」行があれば、一括送信ツールの追撃モードで送る
@@ -230,6 +243,7 @@ async function tickJob() {
   if (!job || job.phase === 'done') return;
   const now = Date.now();
   await watch(job, now).catch(() => {});
+  if (job.pipe) return tickPipe(job, now);
   if (job.phase === 'ofza') {
     await hubRun(job);
     const st = await hub({ action: 'status' });
@@ -280,6 +294,82 @@ async function tickJob() {
       await set({ mgr_job: job });
     }
   }
+}
+
+const STUCK_END_MS = 45 * 60000; // 進まない仕事は、45分たったら「残り」に数えない（統合ブックが30分で要確認に回すのを待ってから）
+const PIPE_KEYS = ['ofza', 'form', 'mail'];
+async function tickPipe(job, now) {
+  await hubRun(job);
+  const st = await hub({ action: 'status' });
+  if (st.sheets) job.sheets = Object.assign({}, job.sheets, st.sheets);
+  const work = MGR.workOf(st.ankens, job.anken);
+  job.work = work;
+  job.active = job.active || {}; job.stuck = job.stuck || {};
+  // 各ツールの様子
+  const status = {}, busy = {};
+  for (const t of PIPE_KEYS) {
+    status[t] = await tool(t, 'status').catch(() => null);
+    busy[t] = MGR.toolBusy(t, status[t], job.active[t], now);
+  }
+  if (status.ofza && status.ofza.ok && status.ofza.loggedIn === false && work.waiting + work.recordable > 0) await log('OFZA にログインしていません。ログインした OFZA のタブを開いてください', true);
+  // 終わった指示の後始末：件数が減らなければ「進まない」にして、同じ指示を繰り返さない
+  for (const t of PIPE_KEYS) {
+    const a = job.active[t];
+    if (!a || a.done) continue;
+    if (!(MGR.stepDone(a, status[t], now) || now - a.startedAt > STEP_TIMEOUT_MS)) continue;
+    a.done = true;
+    const label = `${MGR.TOOLS[t].label}の${MGR.CMD_LABEL[a.cmd] || a.cmd}`;
+    if (a.key === 'ofza:record') await afterRecord(status.ofza && status.ofza.record);
+    const after = MGR.STUCK_KEY[a.key] ? MGR.countFor(a.key, work) : 0;
+    if (MGR.STUCK_KEY[a.key] && after >= a.before) {
+      if (!job.stuck[a.key] || job.stuck[a.key].count !== after) job.stuck[a.key] = { count: after, since: now };
+      const why = t === 'ofza' && a.cmd === 'runNow' && status.ofza && status.ofza.status && (status.ofza.status.holds || []).length
+        ? '。OFZA 照合ツールの保留：' + status.ofza.status.holds.slice(0, 3).map((h) => `${h.company || h.caseId || h.row + '行目'}（${String(h.reason || '').slice(0, 60)}）`).join('、')
+        : '';
+      await log(`${label}が終わりましたが、残り ${after}件が減りませんでした。件数が変わるまでこの仕事は出しません${why}`, true);
+    } else {
+      delete job.stuck[a.key];
+      if (!a.noWait) await log(`${label}が終わりました`);
+    }
+  }
+  // 件数が変わった仕事は、また出せる
+  Object.keys(job.stuck).forEach((k) => { if (job.stuck[k].count !== MGR.countFor(k, work)) delete job.stuck[k]; });
+  // 空いたツールに、いまできる仕事を出す（ツールごとに1つ。OFZA の確認と記載は1つずつ）
+  const plan = MGR.planPipe(job, work, busy, now);
+  for (const p of plan) {
+    const label = `${MGR.TOOLS[p.tool].label}「${p.sheet || '統合ブック'}」の${MGR.CMD_LABEL[p.cmd] || p.cmd}`;
+    const r = await tool(p.tool, p.cmd, p.tool === 'ofza' ? { maxRounds: p.maxRounds } : { sheet: p.sheet });
+    if (!r || !r.ok) {
+      const after = MGR.STUCK_KEY[p.key] ? MGR.countFor(p.key, work) : 0;
+      if (MGR.STUCK_KEY[p.key]) job.stuck[p.key] = { count: after, since: (job.stuck[p.key] || {}).since || now };
+      await log(`${label}を始められません：${(r && r.error) || 'ツールから返事がありません'}`, true);
+      continue;
+    }
+    job.active[p.tool] = { tool: p.tool, cmd: p.cmd, key: p.key, sheet: p.sheet, startedAt: now, recordAt: r.at, noWait: p.noWait, before: MGR.STUCK_KEY[p.key] ? MGR.countFor(p.key, work) : 0 };
+    if (p.tool === 'ofza') job.lastOfza = p.cmd;
+    if (p.cmd === 'dm') job.dmAt = now;
+    if (!(p.tool === 'ofza' && p.cmd === 'runNow' && r.already)) await log(`${label}を始めました`);
+  }
+  // いま何をしているか（画面に出す）
+  job.doing = PIPE_KEYS.map((t) => {
+    const a = job.active[t];
+    return { tool: t, label: MGR.TOOLS[t].label, busy: !!busy[t] || plan.some((p) => p.tool === t), cmd: a && !a.done ? MGR.CMD_LABEL[a.cmd] || a.cmd : '' };
+  });
+  job.stuckNote = Object.keys(job.stuck).map((k) => `${k}：${job.stuck[k].count}件が進んでいません`).join('／');
+  // 終わり：どのツールも空いていて、残りの仕事がない（進まない仕事は45分で数えない）
+  const left = MGR.pendingWork(job, work, now, STUCK_END_MS);
+  const idle = PIPE_KEYS.every((t) => !busy[t] && !plan.some((p) => p.tool === t));
+  job.idleTicks = idle && !left.length ? (job.idleTicks || 0) + 1 : 0;
+  if (job.idleTicks >= 2) {
+    job.phase = 'done'; job.endedAt = now;
+    await set({ mgr_job: job });
+    const stuck = Object.keys(job.stuck).length ? `。進まなかった仕事：${job.stuckNote}（統合ブックの「要確認」と各ツールの画面で理由を確かめてください）` : '';
+    const msg = `終わりました：${job.anken}・${job.mode}・依頼 ${job.count}件のうち流したのは ${job.released != null ? job.released : '？'}件${stuck}`;
+    await log(msg, !!stuck);
+    chrome.notifications.create({ type: 'basic', iconUrl: 'icons/icon48.png', title: '営業オート管理', message: msg });
+    return;
+  }
+  await set({ mgr_job: job });
 }
 
 // つなぎ先が入っていれば（config.js か画面）、1時間に1回、リスト作成・OFZA にも配っておく（入れ直し・再インストールに備える）
