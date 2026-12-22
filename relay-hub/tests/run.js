@@ -128,6 +128,16 @@ test('全件ナビが古い・読めないと割り振りを止め、集計に�
   w.check((x) => x.company === '乙' ? { bm: '送付1月以内NG', reason: '2026/12/22 送付' } : { bm: 'ofza問題なし', reason: '' }); w.run();
   assert.deepEqual(w.rows().map((r) => r['状況']), ['送付待ち', '済', '送付待ち']);
 });
+test('送付記録：実際に送ったものだけ1回1行。回が変わっても残り、結果の変更は同じ行を直す', () => {
+  const w = world(); w.cfg('割り振りを送付シートに書き込む', 'はい');
+  w.list('A', [R('甲', 1, { form: 'https://c1.example.jp/f', mail: 'a@c1.jp' }), R('記載だけ', 2)]); w.run();
+  w.check((x) => x.company === '甲' ? { bm: 'ofza問題なし', reason: '' } : { bm: '送付1月以内NG', reason: '2026/12/22 リスト送付済み' }); w.run();
+  w.fs1.put(2, 7, '要確認'); w.fs1.put(2, 8, '2026/12/23 10:00'); w.run(); w.run(); w.fs1.put(2, 7, '送信済み'); w.run();
+  const rec = () => w.hub.getSheetByName('送付記録').data.slice(1).filter((r) => r && r[0]).map((r) => [r[2], r[3], r[5], r[8]]);
+  assert.deepEqual(rec(), [['フォーム', '送信済み', '甲', 'ハブ']]);
+  w.at('2027-02-23T03:00:00Z'); w.run(); w.check(); w.run(); w.ms.put(3, 10, '済み'); w.ms.put(3, 11, '2027/02/23 13:00'); w.run();
+  assert.deepEqual(rec()[1], ['メール', '送信済み', '甲', 'ハブ']); assert.equal(rec().filter((x) => x[2] === '甲').length, 2);
+});
 test('3万社のリスト：取込・確認の受け渡し・割り振り', () => {
   const w = world(); w.list('大', Array.from({ length: 30000 }, (_, i) => { const r = R('社' + i, 1, { hp: `https://b${i}.example.jp/` }); r[1] = '0' + (900000000 + i); return r; }));
   for (let i = 0; i < 6; i++) w.run(); assert.equal(w.rows().length, 30000);

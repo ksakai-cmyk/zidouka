@@ -16,13 +16,14 @@
  *  - どちらかのシートが読めない回は、割り振らない
  */
 var VERSION = '1.0.0';
-var SH = { master: 'マスター', sum: '集計', cfg: '設定', log: '実行ログ' };
+var SH = { master: 'マスター', sum: '集計', sent: '送付記録', cfg: '設定', log: '実行ログ' };
 var LIST_PREFIX = 'リスト：', TARGET_PREFIX = '営業対象：', LIST_STATUS = 'ハブ';
 var LIST_HEADERS = ['会社名', '電話番号', 'HP', 'メールアドレス', '問い合わせURL', '問い合わせの種類', '連絡方法', '所在地', LIST_STATUS];
 var HEADERS = ['管理ID', '取込日', 'リスト', '会社名', '電話番号', 'HP', 'メールアドレス', '問い合わせURL', '問い合わせの種類', '所在地', '希望の手段', '手動指定',
   '状況', '済', '反応', '反応日', '反応メモ', '一次確認', '一次確認メモ', '一次確認日時', '確認に使ったナビ', '戻り日', '送付シートの状態', '回', '割り振り先', '割り振り日時', '送付結果', '送信日時', '備考',
   '使えない手段', 'フォーム最終送付', 'メール最終送付', '送付履歴', '最終更新'];
 var BY_HAND = '手動', RECHECK = '割り振り前に、最新の全件ナビで確かめ直し';
+var SENT_HEADERS = ['キー', '送信日時', '手段', '結果', 'リスト', '会社名', '管理ID', '回', '割り振り元', '場所'];   // 1回の送付＝1行。消さずにためる
 var CLAIM = '確認中', CLAIM_MS = 30 * 60000, BUDGET_MS = 240000, IMPORT_MAX = 5000;
 var ST = { un: '未確認', ok: '営業対象', wait: '送付待ち', done: '済', exist: '送付シートにあり・未送付', ng: '対応できない', unknown: '判定不可', check: '要確認', none: '使える手段なし', out: '除外', talk: '商談', reply: '返信', no: '断り' };
 var ST_ORDER = [ST.un, ST.ok, ST.wait, ST.done, ST.reply, ST.talk, ST.no, ST.exist, ST.none, ST.check, ST.unknown, ST.ng, ST.out];
@@ -101,7 +102,7 @@ function runHub() {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) return '前の回がまだ動いています';
   try {
-    var ctx = { t0: Date.now(), cfg: readCfg_() }, out = [], mt = master_();
+    var ctx = { t0: Date.now(), cfg: readCfg_(), sent: [] }, out = [], mt = master_();
     out.push(importLists_(mt, ctx));
     var books = readBooks_(ctx, mt);
     out.push(collect_(mt, books, ctx));
@@ -110,7 +111,7 @@ function runHub() {
     mt.rows.forEach(derive_);
     ctx.nav = navState_(ctx.cfg);
     out.push(allocate_(mt, books, ctx));
-    mt.flush();
+    mt.flush(); saveSent_(ctx.sent);
     views_(SpreadsheetApp.getActiveSpreadsheet(), ctx.nav);
     var msg = out.filter(Boolean).join(' ／ ');
     if (msg) log_(msg);
@@ -237,6 +238,7 @@ function collect_(mt, books, ctx) {
       var at = x.at || new Date();
       r.set('送付結果', x.st); r.set('送信日時', at); done_(r, at, ctx.cfg);
       setLast_(r, x.ch, at);
+      if (x.at) sent_(ctx, r, x, 'ハブ');
       if (x.st !== '処理中' && x.st !== '送信中') history_(r, fmt_(at) + ' ' + x.ch + '：' + x.st);
     } else if (BANNED.indexOf(x.st) >= 0) {
       r.set('送付結果', x.st); r.set('一次確認', '対応できない'); r.set('一次確認メモ', x.ch + 'で「' + x.st + '」');
@@ -251,6 +253,25 @@ function collect_(mt, books, ctx) {
     } else { r.set('送付結果', '要確認'); r.set('備考', '知らないステータス「' + x.st + '」'); }
   });
   return (n ? '送付結果 ' + n + '件' : '') + (lost ? '・送付シートから消えた行 ' + lost + '件を要確認に' : '');
+}
+// 送付記録：実際の送信日時があるものだけ。OFZA に記載があるだけの会社は入らない
+function sent_(ctx, r, x, by) {
+  if (['送信済み', '済み', '要確認'].indexOf(x.st) < 0) return;
+  ctx.sent.push([[r.get('管理ID'), x.ch, minute_(x.at)].join('|'), x.at, x.ch, x.st === '要確認' ? '要確認' : '送信済み', r.get('リスト'), r.get('会社名'), r.get('管理ID'), r.get('回') || 1, by, x.where || '']);
+}
+function saveSent_(add) {
+  if (!add.length) return;
+  var sh = sheet_(SpreadsheetApp.getActiveSpreadsheet(), SH.sent); if (!sh.getLastRow()) head_(sh, SENT_HEADERS);
+  var last = sh.getLastRow(), at = {}, fresh = [];
+  if (last > 1) sh.getRange(2, 1, last - 1, 4).getValues().forEach(function (v, i) { at[v[0]] = [i + 2, v[3]]; });
+  add.forEach(function (v) {
+    var h = at[v[0]];
+    if (!h) { at[v[0]] = [0, v[3]]; fresh.push(v); } else if (h[0] && h[1] !== v[3]) { sh.getRange(h[0], 4).setValue(v[3]); h[1] = v[3]; }
+  });
+  if (!fresh.length) return;
+  if (sh.getMaxRows() < last + fresh.length) sh.insertRowsAfter(sh.getMaxRows(), last + fresh.length - sh.getMaxRows());
+  sh.getRange(last + 1, 1, fresh.length, SENT_HEADERS.length).setValues(fresh);
+  sh.getRange(last + 1, 2, fresh.length, 1).setNumberFormat('yyyy/mm/dd hh:mm');
 }
 // 「済＋日付」と、確かめ直しに戻す日
 function done_(r, at, cfg) { r.set('済', '済 ' + fmtDate_(at)); r.set('戻り日', fmtDate_(back_(at, cfg))); }
@@ -285,7 +306,7 @@ function applyExisting_(mt, books, ctx) {
     keysOf_(r.o()).forEach(function (k) { (books.ext[k] || []).forEach(function (x) { if (!seen[x.where]) { seen[x.where] = 1; hits.push(x); } }); });
     var by = function (k) { return hits.filter(function (x) { return x.kind === k; }); };
     var pend = by('pending')[0], ban = by('ban')[0], last = null, unread = null;
-    by('sent').forEach(function (x) { if (!x.at) { unread = x; return; } setLast_(r, x.ch, x.at); if (!last || x.at > last.at) last = x; });
+    by('sent').forEach(function (x) { if (!x.at) { unread = x; return; } setLast_(r, x.ch, x.at); sent_(ctx, r, x, 'ハブ以外'); if (!last || x.at > last.at) last = x; });
     by('fail').forEach(function (x) { if (x.ch === 'フォーム' && r.get('使えない手段').indexOf('フォーム') < 0) r.set('使えない手段', (r.get('使えない手段') ? r.get('使えない手段') + ',' : '') + 'フォーム'); });
     r.set('送付シートの状態', ban ? '止める：' + ban.st + '（' + ban.where + '）' : pend ? '未送付：' + pend.where : unread ? '日時不明：' + unread.where : last ? '送付 ' + fmt_(last.at) + '：' + last.where : '');
     if (last && fmtDate_(back_(last.at, ctx.cfg)) > today && fmtDate_(back_(last.at, ctx.cfg)) > fmtDate_(toDate_(r.get('戻り日')) || new Date(0))) done_(r, last.at, ctx.cfg);
@@ -396,28 +417,48 @@ function views_(ss, nav) {
   var showNav = function () { if (nav) s.getRange(base, 1, 1, 3).setValues([['全件ナビの最新日時', nav.at || '不明', nav.ok ? nav.text : '割り振り停止中：' + nav.text]]).setBackground(nav.ok ? '#e6f4ea' : '#fce8e6'); };
   if (p.getProperty('sumSig') === sig && s.getLastRow()) { showNav(); return; }
   s.clearContents();
-  var cols = ['リスト', '会社数'].concat(ST_ORDER, ['フォームで送った', 'メールで送った', '最後の送付日']);
+  var rc = function (h) { var L = letter_(SENT_HEADERS.indexOf(h) + 1); return "'" + SH.sent + "'!$" + L + '$2:$' + L; };
+  if (!ss.getSheetByName(SH.sent)) head_(ss.insertSheet(SH.sent), SENT_HEADERS);
+  // リストごと。送った会社＝実際の送信日時がある会社。OFZA に記載があるだけの会社は「済（送信記録なし）」に分ける
+  var cols = ['リスト', '会社数', '確認済み'].concat(ST_ORDER, ['済（送信記録なし）', '送った会社', 'フォームで送った', 'メールで送った', '返信率', '商談率', '断り率', '最後の送付日']);
+  var at = function (h) { return letter_(cols.indexOf(h) + 1); }, ff = col('フォーム最終送付'), mm = col('メール最終送付');
+  var rates = function (i) { return ['返信', '商談', '断り'].map(function (h) { return '=IF($' + at('送った会社') + i + '=0,"",' + at(h) + i + '/$' + at('送った会社') + i + ')'; }); };
   head_(s, cols);
   var rows = lists.map(function (l, i) {
-    var a = '$A' + (i + 2), c = col('リスト') + ',' + a;
-    return [l, '=COUNTIF(' + c + ')'].concat(ST_ORDER.map(function (x, j) { return '=COUNTIFS(' + c + ',' + col('状況') + ',' + letter_(j + 3) + '$1)'; }),
-      ['=COUNTIFS(' + c + ',' + col('フォーム最終送付') + ',">0")', '=COUNTIFS(' + c + ',' + col('メール最終送付') + ',">0")',
-        '=IF(MAX(MAXIFS(' + col('フォーム最終送付') + ',' + c + '),MAXIFS(' + col('メール最終送付') + ',' + c + '))=0,"",MAX(MAXIFS(' + col('フォーム最終送付') + ',' + c + '),MAXIFS(' + col('メール最終送付') + ',' + c + ')))']);
+    var n = i + 2, c = col('リスト') + ',$A' + n, f = col('一次確認');
+    var mx = 'MAX(MAXIFS(' + ff + ',' + c + '),MAXIFS(' + mm + ',' + c + '))';
+    return [l, '=COUNTIF(' + c + ')', '=SUM(COUNTIFS(' + c + ',' + f + ',"対応できる"),COUNTIFS(' + c + ',' + f + ',"送付済み"),COUNTIFS(' + c + ',' + f + ',"対応できない"),COUNTIFS(' + c + ',' + f + ',"判定不可"))']
+      .concat(ST_ORDER.map(function (x) { return '=COUNTIFS(' + c + ',' + col('状況') + ',' + at(x) + '$1)'; }),
+        ['=COUNTIFS(' + c + ',' + col('状況') + ',"' + ST.done + '",' + ff + ',"",' + mm + ',"")',
+          '=COUNTIFS(' + c + ',' + ff + ',">0")+COUNTIFS(' + c + ',' + mm + ',">0")-COUNTIFS(' + c + ',' + ff + ',">0",' + mm + ',">0")',
+          '=COUNTIFS(' + c + ',' + ff + ',">0")', '=COUNTIFS(' + c + ',' + mm + ',">0")'], rates(n), ['=IF(' + mx + '=0,"",' + mx + ')']);
   });
   if (rows.length) {
-    var e = rows.length + 1;
-    rows.push(['合計'].concat(cols.slice(1, -1).map(function (x, j) { var L = letter_(j + 2); return '=SUM(' + L + '2:' + L + e + ')'; }), ['=IF(MAX(' + letter_(cols.length) + '2:' + letter_(cols.length) + e + ')=0,"",MAX(' + letter_(cols.length) + '2:' + letter_(cols.length) + e + '))']));
+    var e = rows.length + 1, Z = at('最後の送付日'), range = Z + '2:' + Z + e;
+    rows.push(['合計'].concat(cols.slice(1, cols.indexOf('返信率')).map(function (x) { return '=SUM(' + at(x) + '2:' + at(x) + e + ')'; }), rates(e + 1), ['=IF(MAX(' + range + ')=0,"",MAX(' + range + '))']));
     s.getRange(2, 1, rows.length, cols.length).setValues(rows);
+    s.getRange(2, cols.indexOf('返信率') + 1, rows.length, 3).setNumberFormat('0.0%');
     s.getRange(2, cols.length, rows.length, 1).setNumberFormat('yyyy/mm/dd');
   }
-  s.getRange(base + 2, 1, 1, 4).setValues([['確かめ直しに戻る月', '戻る会社', '前回フォーム', '前回メール']]).setFontWeight('bold').setBackground('#e8eaed');
-  var plan = [];
-  for (var k = 0; k < 12; k++) {
-    var A = '$A' + (base + 3 + k), w = col('状況') + ',"' + ST.done + '",' + col('戻り日') + ',">="&' + A + ',' + col('戻り日') + ',"<"&EDATE(' + A + ',1)';
-    plan.push(['=EDATE(EOMONTH(TODAY(),-1)+1,' + k + ')', '=COUNTIFS(' + w + ')', '=COUNTIFS(' + w + ',' + col('割り振り先') + ',"フォーム")', '=COUNTIFS(' + w + ',' + col('割り振り先') + ',"メール")']);
-  }
-  s.getRange(base + 3, 1, 12, 4).setValues(plan);
-  s.getRange(base + 3, 1, 12, 1).setNumberFormat('yyyy/mm');
+  var table = function (row, heads, make) {
+    s.getRange(row, 1, 1, heads.length).setValues([heads]).setFontWeight('bold').setBackground('#e8eaed');
+    var v = []; for (var k = 0; k < 12; k++) v.push(make('$A' + (row + 1 + k), k));
+    s.getRange(row + 1, 1, 12, heads.length).setValues(v);
+    s.getRange(row + 1, 1, 12, 1).setNumberFormat('yyyy/mm');
+  };
+  var within = function (h, A) { return h + ',">="&' + A + ',' + h + ',"<"&EDATE(' + A + ',1)'; };
+  // 月ごとの送付数（送付記録から。1回の送付＝1件）と、反応の数
+  table(base + 2, ['月', '送付数', 'フォーム', 'メール', 'うちハブから', '届いたか要確認', '返信', '商談', '断り'], function (A, k) {
+    var w = within(rc('送信日時'), A), ok = w + ',' + rc('結果') + ',"送信済み"', q = within(col('反応日'), A);
+    return ['=EDATE(EOMONTH(TODAY(),-1)+1,-' + k + ')', '=COUNTIFS(' + ok + ')', '=COUNTIFS(' + ok + ',' + rc('手段') + ',"フォーム")', '=COUNTIFS(' + ok + ',' + rc('手段') + ',"メール")',
+      '=COUNTIFS(' + ok + ',' + rc('割り振り元') + ',"ハブ")', '=COUNTIFS(' + w + ',' + rc('結果') + ',"要確認")']
+      .concat(['返信', '商談', '断り'].map(function (h) { return '=COUNTIFS(' + q + ',' + col('反応') + ',"' + h + '")'; }));
+  });
+  // いつ何社、確かめ直しに戻るか
+  table(base + 16, ['確かめ直しに戻る月', '戻る会社', 'フォームだけ送付済み', 'メールだけ送付済み', '送信記録なし'], function (A, k) {
+    var w = col('状況') + ',"' + ST.done + '",' + within(col('戻り日'), A);
+    return ['=EDATE(EOMONTH(TODAY(),-1)+1,' + k + ')', '=COUNTIFS(' + w + ')', '=COUNTIFS(' + w + ',' + ff + ',">0",' + mm + ',"")', '=COUNTIFS(' + w + ',' + mm + ',">0",' + ff + ',"")', '=COUNTIFS(' + w + ',' + ff + ',"",' + mm + ',"")'];
+  });
   showNav();
   p.setProperty('sumSig', sig);
 }
