@@ -134,7 +134,7 @@ async function startJob({ anken, list, count, mode, order }) {
     await log(`実行中の流れに足しました（${anken}・${mode}・${r.released}件）`);
   } else {
     job = { pipe: true, anken, list: list && list !== 'すべて' ? list : '', count, released: r.released, mode, kind, wants: Object.assign({}, MGR.WANTS[kind]), sheets: r.sheets || {},
-      noCompose: r.compose === '人に頼む', startedAt: Date.now(), phase: 'pipe', active: {}, stuck: {}, orders: [{ at: Date.now(), anken, list: list || 'すべて', count, mode, released: r.released }] };
+      noCompose: r.compose ? r.compose !== 'AI（ツールで作る）' : false, startedAt: Date.now(), phase: 'pipe', active: {}, stuck: {}, orders: [{ at: Date.now(), anken, list: list || 'すべて', count, mode, released: r.released }] };
   }
   await set({ mgr_job: job, mgr_watch: null });
   await ensureAlarm();
@@ -440,7 +440,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     }
     if (m.type === 'hubStatus') { const st = await hub({ action: 'status' }); if (m.sync) st.synced = await syncTools(st); return st; }
     if (m.type === 'start') return startJob(m);
-    if (m.type === 'hub' && ['addList', 'addAnken', 'import'].includes(m.action)) { const b = Object.assign({}, m); delete b.type; return hub(b); }
+    if (m.type === 'hub' && ['addList', 'addAnken', 'import', 'setListTemplate', 'templates'].includes(m.action)) { const b = Object.assign({}, m); delete b.type; return hub(b); }
     if (m.type === 'stop') return stopJob();
     if (m.type === 'followup') return startFollowup(false);
     if (m.type === 'refill') {

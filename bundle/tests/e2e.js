@@ -43,6 +43,7 @@ G.setupHub();
 const cfg = hub.getSheetByName('設定');
 const cfgSet = (k, v) => { const keys = cfg.getRange(1, 1, cfg.getLastRow(), 1).getValues(); cfg.put(keys.findIndex((r) => r[0] === k) + 1, 2, v); };
 cfgSet('フォーム送信ブックID', FORM_ID); cfgSet('メール送信ブックID', MAIL_ID); cfgSet('HPからInstagramを探す', 'いいえ'); cfgSet('営業お断りの文面を確認する', 'いいえ'); cfgSet('重複を照合する既存ブックID', ''); // 既存ブックの照合は hub のテストで確かめる（ここでは開けるブックがない）
+cfgSet('本文の作り方', 'AI（ツールで作る）'); // ツールで本文を作る流れ（機能は残す）を通しで確かめる
 // 本物と同じく、初期設定で各ツールのブックに「統合ブック」タブを作る
 assert.strictEqual(G.ensureToolTabs_(G.readCfg_()).length, 2);
 const fs1 = fb.getSheetByName('統合ブック'), ms = mb.getSheetByName('統合ブック');
@@ -200,7 +201,7 @@ const server = https.createServer({ cert: fs.readFileSync(CERT), key: fs.readFil
     E2E_IDS = [];
     for (let r = 2; r <= fs1.getLastRow(); r++) if (/^テスト/.test(fs1.cell(r, 1) || '')) { assert.strictEqual(fs1.cell(r, 7), '送信待ち', '記載前は送信待ち'); E2E_IDS.push([r, fs1.cell(r, 13)]); }
     // フォーム送信ツールが2社の本文を作った
-    E2E_IDS.slice(0, 2).forEach(([r]) => { fs1.put(r, 4, '件名'); fs1.put(r, 5, '本文'); fs1.put(r, 6, true); });
+    E2E_IDS.slice(0, 2).forEach(([r]) => { fs1.put(r, 4, '件名'); fs1.put(r, 5, 'ご担当者様\nいつもお世話になっております。株式会社テストの者です。このたびは貴社のサービスについて、掲載のご提案でご連絡いたしました。ご検討のほど、よろしくお願いいたします。'); fs1.put(r, 6, true); });
     await page.evaluate(() => chrome.runtime.sendMessage({ type: 'hubRun' }));
     const o = hub.getSheetByName('OFZA確認');
     const bOf = (id) => { for (let r = 2; r <= o.getLastRow(); r++) if (o.cell(r, 37) === id) return [r, o.cell(r, 2)]; return [0, '']; };

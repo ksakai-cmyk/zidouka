@@ -4,6 +4,7 @@
 // Apps Script の呼び出しにかかる時間を、仮想の時計で数える（1回の実行が6分の上限に届かないかを見る）。
 'use strict';
 const fs = require('fs');
+const BODY = 'はじめてご連絡いたします。株式会社サンプルの担当でございます。このたびは貴院のホームページを拝見し、集患のご支援についてご案内したくご連絡いたしました。';
 const path = require('path');
 const vm = require('vm');
 const assert = require('assert');
@@ -132,11 +133,11 @@ function formTool() {
   let k = 0;
   for (let r = 2; r <= fs1.getLastRow() && k < FORM_PER_RUN; r++) {
     if (!fs1.cell(r, 1)) continue;
-    if (fs1.cell(r, 7) === '送信待ち') { if (fs1.cell(r, 6) !== true) { fs1.put(r, 5, '本文'); fs1.put(r, 6, true); k++; } continue; } // 本文だけ作る
+    if (fs1.cell(r, 7) === '送信待ち') { if (fs1.cell(r, 6) !== true) { fs1.put(r, 5, BODY); fs1.put(r, 6, true); k++; } continue; } // 本文だけ作る
     if (fs1.cell(r, 7)) continue;
     const dm = /#DM$/.test(fs1.cell(r, 13) || '');
     const st = dm ? pick([['送信済み', 0.7], ['DM不可', 0.3]]) : pick([['送信済み', 0.55], ['フォームなし', 0.15], ['要手動', 0.08], ['送信失敗', 0.07], ['要確認', 0.08], ['営業禁止', 0.05], ['スキップ', 0.02]]);
-    fs1.put(r, 5, '本文'); fs1.put(r, 6, true); fs1.put(r, 7, st); fs1.put(r, 8, new VDate());
+    fs1.put(r, 5, BODY); fs1.put(r, 6, true); fs1.put(r, 7, st); fs1.put(r, 8, new VDate());
     k++;
   }
   return k;
@@ -146,8 +147,8 @@ function mailTool() {
   let k = 0;
   for (let r = 3; r <= ms.getLastRow() && k < 300; r++) {
     if (!ms.cell(r, 1) || ms.cell(r, 10) || ms.cell(r, 12)) continue;
-    if (ms.cell(r, 9) !== '承認') { if (!ms.cell(r, 8)) { ms.put(r, 8, '本文'); k++; } continue; } // 承認なし＝本文だけ作る
-    if (rnd() < 0.93) { ms.put(r, 8, '本文'); ms.put(r, 10, '済み'); ms.put(r, 11, new VDate()); } else ms.put(r, 12, 'Gmail のエラー');
+    if (ms.cell(r, 9) !== '承認') { if (!ms.cell(r, 8)) { ms.put(r, 7, '件名'); ms.put(r, 8, BODY); k++; } continue; } // 承認なし＝本文だけ作る
+    if (rnd() < 0.93) { ms.put(r, 7, '件名'); ms.put(r, 8, BODY); ms.put(r, 10, '済み'); ms.put(r, 11, new VDate()); } else ms.put(r, 12, 'Gmail のエラー');
     k++;
   }
   // 追撃：N列の式が「未返信」になる日を過ぎて、O/P がある行（返信は 15% と想定）

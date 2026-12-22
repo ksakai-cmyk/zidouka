@@ -49,14 +49,22 @@ async function loadHub() {
   const lists = r.lists || [];
   const curL = $('list').value;
   $('list').innerHTML = ['すべて'].concat(lists.map((l) => l.name)).map((n) => `<option ${n === curL ? 'selected' : ''}>${esc(n)}</option>`).join('');
+  const tplNames = r.templates || [], byList = r.listTemplates || {};
+  const tplOpt = (sel, none) => [`<option value="">${esc(none)}</option>`].concat(tplNames.map((n) => `<option ${n === sel ? 'selected' : ''}>${esc(n)}</option>`)).join('');
+  const curT = $('impTpl').value;
+  $('impTpl').innerHTML = tplOpt(curT, tplNames.length ? '（選ばない：案件・既定の雛形を使う）' : '（雛形がまだありません：統合ブックの「雛形」タブに登録）');
   $('listNames').innerHTML = lists.map((l) => `<option value="${esc(l.name)}">`).join('');
-  $('lists').innerHTML = lists.length ? `<table><tr><th>リスト</th><th>貼った行</th><th>未対応</th><th>流し中</th><th>完了</th><th>重複・除外</th></tr>` +
-    lists.map((l) => `<tr><td>${esc(l.name)}</td><td>${(l.rows || 0).toLocaleString()}</td><td>${l.stock.toLocaleString()}</td><td>${l.flowing.toLocaleString()}</td><td>${l.done.toLocaleString()}</td><td>${l.dup.toLocaleString()}</td></tr>`).join('') + '</table>' : 'まだリストがありません。';
+  $('lists').innerHTML = lists.length ? `<table><tr><th>リスト</th><th>貼った行</th><th>未対応</th><th>流し中</th><th>完了</th><th>重複・除外</th><th>本文の雛形</th></tr>` +
+    lists.map((l) => `<tr><td>${esc(l.name)}</td><td>${(l.rows || 0).toLocaleString()}</td><td>${l.stock.toLocaleString()}</td><td>${l.flowing.toLocaleString()}</td><td>${l.done.toLocaleString()}</td><td>${l.dup.toLocaleString()}</td><td><select data-ltpl="${esc(l.name)}">${tplOpt(byList[l.name] || '', '（案件・既定）')}</select></td></tr>`).join('') + '</table>' : 'まだリストがありません。';
+  $('lists').querySelectorAll('[data-ltpl]').forEach((sel) => { sel.onchange = async () => {
+    const x = await send({ type: 'hub', action: 'setListTemplate', list: sel.dataset.ltpl, template: sel.value }).catch((e) => ({ ok: false, error: e.message }));
+    $('impMsg').textContent = x && x.ok ? `「リスト：${sel.dataset.ltpl}」の雛形を「${sel.value || '案件・既定'}」にしました（本文ができている会社は変わりません）` : '雛形を変えられません：' + (x && x.error);
+  }; });
   const as = r.assign || {};
   $('ankens').innerHTML = (r.stopped ? '<div class="warn">統合ブックの設定タブで「送付を止める（一括停止）」が「はい」になっています</div>' : '') +
     (as.overdue ? `<div class="warn">本文を頼んでいる行のうち、期限を過ぎたものが ${as.overdue.toLocaleString()}件あります（送付シートの「本文の担当」「本文の期限」）</div>` : '') +
     `<table><tr><th>案件</th>` + STAGE_COLS.map((c) => `<th>${c[1]}</th>`).join('') + `<th>目標</th><th>不足</th><th></th></tr>` +
-    r.ankens.map((a) => `<tr><td>${esc(a.name)}${a.compose === '人に頼む' ? '<br><small>本文：人に頼む</small>' : ''}</td>` + STAGE_COLS.map((c) => `<td>${stageNum(a, c[0]).toLocaleString()}</td>`).join('') + `<td>${a.target == null ? '上限なし' : a.target.toLocaleString()}</td><td class="${a.shortage ? 'warn' : 'ok'}">${a.target == null ? '−' : a.shortage.toLocaleString()}</td>` +
+    r.ankens.map((a) => `<tr><td>${esc(a.name)}${a.compose && a.compose !== 'AI（ツールで作る）' ? '<br><small>本文：' + esc(a.compose) + '</small>' : ''}</td>` + STAGE_COLS.map((c) => `<td>${stageNum(a, c[0]).toLocaleString()}</td>`).join('') + `<td>${a.target == null ? '上限なし' : a.target.toLocaleString()}</td><td class="${a.shortage ? 'warn' : 'ok'}">${a.target == null ? '−' : a.shortage.toLocaleString()}</td>` +
       `<td>${a.name !== '（案件なし）' ? `<button type="button" data-refill="${esc(a.name)}">${a.shortage ? '不足分を集める' : '追加で集める'}</button>` : ''}</td></tr>`).join('') + '</table>';
 }
 
@@ -231,6 +239,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!r || !r.ok) throw new Error(r && r.error);
         added += r.added || 0; skipped += r.skipped || 0;
       }
+      if ($('impTpl').value) { const t = await send({ type: 'hub', action: 'setListTemplate', list, template: $('impTpl').value }); if (!t || !t.ok) throw new Error('雛形を選べません：' + (t && t.error)); }
       $('impMsg').textContent = `${rows.length.toLocaleString()}行を「リスト：${list}」に入れました。未対応に入った行 ${added.toLocaleString()}件・重複などで入らなかった行 ${skipped.toLocaleString()}件（どの行かは、そのタブの「統合ブック」列で分かります）`;
       $('impText').value = ''; $('impFile').value = ''; $('mapBox').hidden = true; mapRows = [];
     } catch (e) { $('impMsg').textContent = `途中で止まりました（${added.toLocaleString()}件は入っています）：` + e.message; }

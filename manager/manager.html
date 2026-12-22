@@ -80,6 +80,7 @@
       <p class="note">列ごとに、統合ブックのどの項目に入れるかを選んでください（「使わない」の列は入れません）。見出しから推測して選んであります。</p>
       <div class="row"><label>型<select id="mapTpl"><option value="">（見出しから推測）</option></select></label><label>型の名前<input type="text" id="mapTplName" placeholder="例：リスト作成ツール（メール）"></label><div><button type="button" id="btn-mapSave">この対応を型として保存</button></div></div>
       <div style="overflow:auto;max-height:260px"><table id="mapTable"></table></div>
+      <div class="row"><label>このリストの本文の雛形<select id="impTpl"></select></label><span class="mut">AI が本文を作るときに使う雛形（統合ブックの「雛形」タブ）。選ばなければ、案件の雛形 → 設定の「既定の雛形」の順。あとからリストの表でも変えられます</span></div>
       <div class="row"><label>このリストの送る手段<select id="mapPrefer"></select></label><span class="mut">メールアドレス入りのリストは「メールを先に」、問い合わせ先入りは「連絡方法の列どおり」が目安です。営業お断り・OFZA の NG はどれを選んでも送りません</span></div>
       <ul id="mapWarn" class="warn"></ul>
     </div>

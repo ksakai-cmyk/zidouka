@@ -2,6 +2,7 @@
 // Apps Script をメモリ上でまねた環境（fake-gas.js）で、取込 → OFZA → 振り分け → 配布 → 結果の回収 を通しで動かす
 'use strict';
 const fs = require('fs');
+const BODY = 'はじめてご連絡いたします。株式会社サンプルの担当でございます。このたびは貴院のホームページを拝見し、集患のご支援についてご案内したくご連絡いたしました。';
 const path = require('path');
 const vm = require('vm');
 const assert = require('assert');
@@ -405,7 +406,7 @@ test('メールの行は OFZA に記載できるまで I「承認」を入れず
   assert.strictEqual(ms2.cell(3, 9) || '', '', '記載前は承認なし');
   const id = ms2.cell(3, 19);
   const or = ofzaRowOf(id);
-  ms2.put(3, 8, '本文'); // 一括送信ツールが本文を作った
+  ms2.put(3, 7, '件名'); ms2.put(3, 8, BODY); // 一括送信ツールが本文を作った
   E.run_();
   assert.strictEqual(byName('M社')['メール'], '送信待ち（本文あり）');
   assert.strictEqual(ofza.cell(or, colIndex('B')), '記載OK', '本文ができたら OFZA に記載してよい印');
@@ -432,7 +433,7 @@ test('OFZA に記載できなかった行は送らずに要確認にする', () 
   ofza.put(or, colIndex('BM'), 'ofza問題なし'); ofza.put(or, colIndex('AH'), new Date());
   E.run_();
   let fr = 0; for (let r = 1; r <= fs1.getLastRow(); r++) if (fs1.cell(r, 13) === id) fr = r;
-  fs1.put(fr, 4, '件名'); fs1.put(fr, 5, '本文'); fs1.put(fr, 6, true);
+  fs1.put(fr, 4, '件名'); fs1.put(fr, 5, BODY); fs1.put(fr, 6, true);
   E.run_();
   assert.strictEqual(ofza.cell(or, colIndex('B')), '記載OK');
   // OFZA照合ツールが記載せずに終わった（判断できず保留など）
@@ -462,8 +463,8 @@ test('空き時間に OFZA と本文作成まで済ませ、あとで準備済�
   assert.strictEqual(fs1.cell(r1, 7), '送信待ち', 'フォームの行は G＝送信待ち（送信の対象にならない）');
   assert.strictEqual(ms.cell(r3, 9) || '', '', 'メールの行は承認なし');
   // フォーム送信ツールが P1 の本文を作った（F にチェック）、一括送信ツールが P3 の本文を作った
-  fs1.put(r1, 4, '件名'); fs1.put(r1, 5, '本文'); fs1.put(r1, 6, true);
-  ms.put(r3, 8, '本文');
+  fs1.put(r1, 4, '件名'); fs1.put(r1, 5, BODY); fs1.put(r1, 6, true);
+  ms.put(r3, 7, '件名'); ms.put(r3, 8, BODY);
   E.run_();
   assert.strictEqual(byName('P1社')['フォーム'], '送信待ち（本文あり）');
   assert.strictEqual(byName('P2社')['フォーム'], '送信待ち');
@@ -521,7 +522,7 @@ test('記載と送付を別々の件数で指示する（記載のみ → 記載
   ['R1社', 'R2社'].forEach((n) => { const r = ofzaRowOf(byName(n)['管理ID']); ofza.put(r, colIndex('BM'), 'ofza問題なし'); ofza.put(r, colIndex('AH'), new Date()); });
   E.run_();
   const r1 = find(fs1, byName('R1社')['管理ID'], 13), r2 = find(fs1, byName('R2社')['管理ID'], 13);
-  [r1, r2].forEach((r) => { fs1.put(r, 4, '件名'); fs1.put(r, 5, '本文'); fs1.put(r, 6, true); });
+  [r1, r2].forEach((r) => { fs1.put(r, 4, '件名'); fs1.put(r, 5, BODY); fs1.put(r, 6, true); });
   E.run_();
   // 記載のみ 1件
   const res = release('全ジャンル', 1, 'OFZAに記載のみ（送付は待つ）');
@@ -748,6 +749,71 @@ test('OFZA 照合ツールが飛ばした会社は、30分たったら要確認�
   assert.ok(/飛ばした 1件を要確認に/.test(res), res);
   assert.strictEqual(byName('飛ばし1社')['状況'], '要確認');
   assert.ok(/飛ばして/.test(byName('飛ばし1社')['理由・メモ']));
+});
+
+const find = (sh, id, col) => { for (let r = 1; r <= sh.getLastRow(); r++) if (sh.cell(r, col) === id) return r; return 0; };
+test('AI の本文：空・短い・差し込みの残りは「本文あり」にしない（記載・送付に進まない）。直せば進む（v1.11）', () => {
+  assert.strictEqual(E.bodyProblem_('件名', '', false), '本文が空');
+  assert.ok(/短い/.test(E.bodyProblem_('件名', '短い本文です', false)));
+  assert.ok(/差し込み/.test(E.bodyProblem_('件名', BODY + '{会社名}', false)) || /差し込み/.test(E.bodyProblem_('件名', BODY + '{{会社名}}', false)));
+  assert.ok(/差し込み/.test(E.bodyProblem_('件名', '【会社名】' + BODY, false)));
+  assert.strictEqual(E.bodyProblem_('', BODY, true), '件名が空');
+  assert.strictEqual(E.bodyProblem_('ご案内', BODY, true), '');
+  // 実際の流れ：本文作成まで流した Q 社の本文に差し込みが残っている → 記載待ちにならない
+  E.importRecords_([{ '会社名': '本文確認社', 'HP': 'https://honbun-kakunin.example.jp/', '問い合わせURL': 'https://honbun-kakunin.example.jp/contact/', '問い合わせの種類': 'フォーム', '電話番号': '03-7272-9901' }], '全ジャンル');
+  E.run_();
+  const mt0 = E.masterTable_(); const q0 = mt0.rows.find((r) => r.get('会社名') === '本文確認社'); q0.set('状況', 'OFZA待ち'); q0.set('流し方', '準備まで'); mt0.flush();
+  E.run_();
+  const orow = ofzaRowOf(byName('本文確認社')['管理ID']); ofza.put(orow, colIndex('BM'), 'ofza問題なし'); ofza.put(orow, colIndex('AH'), new Date());
+  E.run_();
+  const fr = find(fs1, byName('本文確認社')['管理ID'], 13);
+  assert.ok(fr > 0);
+  fs1.put(fr, 4, 'ご案内'); fs1.put(fr, 5, '○○様\n' + BODY); fs1.put(fr, 6, true);
+  E.run_();
+  assert.strictEqual(byName('本文確認社')['フォーム'], '送信待ち', '差し込みが残っていれば本文ありにしない');
+  assert.ok(/本文を確かめてください（差し込みが残っている/.test(byName('本文確認社')['理由・メモ']), byName('本文確認社')['理由・メモ']);
+  fs1.put(fr, 5, '本文確認社 ご担当者様\n' + BODY);
+  E.run_();
+  assert.strictEqual(byName('本文確認社')['フォーム'], '送信待ち（本文あり）');
+});
+test('雛形：リスト → 案件 → 既定の順で選び、本文がまだの行の「雛形」列に名前を書く（本文ができた行は変えない）（v1.11）', () => {
+  cfgSet('本文の作り方', 'AI（まとめて作る）'); cfgSet('既定の雛形', '');
+  const tpl = hub.getSheetByName('雛形'), lt = hub.getSheetByName('リストの雛形');
+  assert.ok(tpl && lt, '雛形タブ・リストの雛形タブがある');
+  assert.strictEqual(tpl.cell(2, 1), 'これまでの雛形（酒井A）', 'これまでの雛形が最初から入っている');
+  assert.ok(/Yahoo/.test(tpl.cell(2, 2)));
+  tpl.put(2, 1, '歯科A'); tpl.put(2, 2, '【ご提案】{会社名}様'); tpl.put(2, 3, '{会社名} ご担当者様\n…');
+  tpl.put(3, 1, '美容B'); tpl.put(3, 2, 'ご案内');
+  const post = (o) => JSON.parse(E.doPost({ postData: { contents: JSON.stringify(Object.assign({ token: E.readCfg_()['合言葉（ツール連携）'] }, o)) } }).getContent());
+  const t0 = post({ action: 'templates' });
+  assert.deepStrictEqual(Array.from(t0.names), ['歯科A', '美容B']);
+  assert.strictEqual(post({ action: 'setListTemplate', list: 'なし', template: '無い雛形' }).ok, false, '無い雛形は選べない');
+  // R 社（リスト「歯科」）・S 社（リストなし）を本文作成まで流す
+  E.importRecords_([{ '会社名': '雛形R社', 'HP': 'https://r.example.jp/', '問い合わせURL': 'https://r.example.jp/c/', '問い合わせの種類': 'フォーム', '電話番号': '03-7373-0001', 'リスト': '歯科' },
+    { '会社名': '雛形S社', 'HP': 'https://s.example.jp/', '問い合わせURL': 'https://s.example.jp/c/', '問い合わせの種類': 'フォーム', '電話番号': '03-7373-0002' }], '全ジャンル');
+  assert.strictEqual(post({ action: 'setListTemplate', list: 'リスト：歯科', template: '歯科A' }).ok, true);
+  E.run_();
+  const mt0 = E.masterTable_(); mt0.rows.filter((r) => /^雛形[RS]社$/.test(r.get('会社名'))).forEach((r) => { r.set('状況', 'OFZA待ち'); r.set('流し方', '準備まで'); }); mt0.flush();
+  E.run_();
+  ['雛形R社', '雛形S社'].forEach((n) => { const o = ofzaRowOf(byName(n)['管理ID']); ofza.put(o, colIndex('BM'), 'ofza問題なし'); ofza.put(o, colIndex('AH'), new Date()); });
+  E.run_();
+  const hs = []; for (let c = 1; c <= 30; c++) hs.push(fs1.cell(1, c));
+  const tc = hs.indexOf('雛形') + 1;
+  assert.ok(tc > 0, '「雛形」列ができる');
+  const rr = find(fs1, byName('雛形R社')['管理ID'], 13), sr = find(fs1, byName('雛形S社')['管理ID'], 13);
+  assert.strictEqual(fs1.cell(rr, tc), '歯科A', 'リストの雛形');
+  assert.strictEqual(fs1.cell(sr, tc), '（雛形なし）', '選んでいなければ雛形なしと出す');
+  // 既定の雛形を入れると、本文がまだの S 社にだけ入る。R 社の本文ができたあとでリストの雛形を変えても、R 社は変わらない
+  const cfgSheet = hub.getSheetByName('設定');
+  for (let r = 2; r <= cfgSheet.getLastRow(); r++) if (cfgSheet.cell(r, 1) === '既定の雛形') cfgSheet.put(r, 2, '美容B');
+  fs1.put(rr, 4, 'ご提案'); fs1.put(rr, 5, '雛形R社 ご担当者様\n' + BODY); fs1.put(rr, 6, true);
+  post({ action: 'setListTemplate', list: '歯科', template: '美容B' });
+  E.run_();
+  assert.strictEqual(fs1.cell(sr, tc), '美容B');
+  assert.strictEqual(fs1.cell(rr, tc), '歯科A', '本文ができた行の雛形は変えない');
+  assert.strictEqual(E.composeMode_({}, ''), 'AI（まとめて作る）', '本文の作り方の初期値は AI（まとめて作る）');
+  cfgSet('本文の作り方', 'AI（ツールで作る）'); E.run_();
+  const s2 = find(fs1, byName('雛形S社')['管理ID'], 13); assert.strictEqual(fs1.cell(s2, tc), '美容B', 'ツールで作る設定に戻しても書いた名前は残る（機能は残す）');
 });
 console.log(`\n${pass} 件 OK / ${fail} 件 NG`);
 process.exit(fail ? 1 : 0);

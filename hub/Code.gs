@@ -14,9 +14,9 @@
  *  - 「送付を止める」を「はい」にすると、配る処理だけをすぐ止める（結果の回収は続ける）
  *  - 1日の配布上限、1回の処理件数、1回の実行時間（4分半）で打ち切り、続きは次の回にする
  */
-var HUB_VERSION = '1.10.0';
+var HUB_VERSION = '1.11.0';
 
-var SH = { dash: 'ダッシュボード', master: 'マスター', imp: '取込', dup: '重複・除外', ofza: 'OFZA確認', anken: '案件', cfg: '設定', log: '実行ログ', exist: '既存送付の索引' };
+var SH = { tpl: '雛形', listTpl: 'リストの雛形', dash: 'ダッシュボード', master: 'マスター', imp: '取込', dup: '重複・除外', ofza: 'OFZA確認', anken: '案件', cfg: '設定', log: '実行ログ', exist: '既存送付の索引' };
 // リストのタブ：名前が「リスト：」で始まるタブに、リストを見出しごと貼る（例：リスト：美容 / リスト：飲食）
 var LIST_PREFIX = /^リスト[：:]\s*/;
 var LIST_STATUS = '統合ブック';   // リストのタブの右端に足す列。取り込んだら管理ID、重複なら「重複（…）」を入れる
@@ -50,7 +50,8 @@ var CFG_DEFAULTS = [
   ['追撃で休みにする日', '', '土日祝のほかに休みにする日。例：12/29,12/30,12/31,1/2,1/3（月/日 か 年/月/日、カンマ区切り）'],
   ['ストック目標', '', '案件ごとに貯めておきたい件数（案件タブの「ストック目標」が空のとき）。空欄なら上限なし（不足件数は出さず、自動の補充もしません）'],
   ['OFZA確認の有効日数', 3, '照合からこの日数を過ぎた行は、配る前に OFZA で確認し直します'],
-  ['本文の作り方', 'AI（ツールで作る）', '「AI（ツールで作る）」＝各ツールが「確認のみ（本文未対応）」の行の本文を作り、できたら「記載前（本文済み）」に移ります。「人に頼む」＝ツールは本文を作らず、送付シートの「本文の担当」「本文の期限」を埋めて待ちます（担当が本文を書いて F列にチェックすると「記載前」に移ります）。案件タブの「本文の作り方」が優先'],
+  ['本文の作り方', 'AI（まとめて作る）', '「AI（まとめて作る）」＝ツールは本文を作らずに待ち、AI が送付シートの「確認のみ（本文未対応）」の行に、行の「雛形」列の雛形で件名・本文をまとめて入れます（入れ方は「AIの本文作成の手順」）。「AI（ツールで作る）」＝各ツールが1社ずつ本文を作ります。「人に頼む」＝ツールは本文を作らず、送付シートの「本文の担当」「本文の期限」を埋めて待ちます（担当が本文を書いて F列にチェックすると「記載前」に移ります）。案件タブの「本文の作り方」が優先'],
+  ['既定の雛形', 'これまでの雛形（酒井A）', 'リストにも案件にも雛形を選んでいないときに使う雛形の名前（「雛形」タブの雛形名）。空なら本文を作らずに待ちます'],
   ['本文の担当', '', '「人に頼む」ときに、担当が空の行へ入れる名前（案件タブの「本文の担当」が優先）'],
   ['本文の期限（営業日）', 2, '「人に頼む」ときの期限。流した日から、土日祝を除いて何営業日後か'],
   ['OFZAに記載してから送る', 'はい', 'はい＝本文ができたら OFZA に送付を記載し、記載できた会社だけ送ります（OFZA照合ツールの「送付済みを記録する」が、OFZA確認タブ B列「記載OK」の行だけを記載します）'],
@@ -74,7 +75,7 @@ var CFG_DEFAULTS = [
 ];
 
 // 案件タブ：案件ごとのアプローチ方法と送り先。空欄の項目は設定タブの値を使う
-var ANKEN_HEADERS = ['案件名', '手段の順番', '送り方', 'フォーム送信タブ', 'DM送信タブ', 'メール送信シート', 'ストック目標', 'メールの追撃', '追撃までの営業日', '備考', '本文の作り方', '本文の担当'];
+var ANKEN_HEADERS = ['案件名', '手段の順番', '送り方', 'フォーム送信タブ', 'DM送信タブ', 'メール送信シート', 'ストック目標', 'メールの追撃', '追撃までの営業日', '備考', '本文の作り方', '本文の担当', '雛形'];
 
 // OFZA 照合ツールの固定モードが読む列（GAS が書ける列は BM・AF・C・D・AH に決まっているので、この並びに合わせる）
 var OFZA = { headerRow: 1, dataRow: 2, target: 'B', phone: 'C', status: 'D', company: 'H', url: 'I', af: 'AF', at: 'AH', caseId: 'AK', bm: 'BM', done: 'CA' };
@@ -83,7 +84,7 @@ var OFZA_BM = ['ofza問題なし', '成約済みNG', '商談済みNG', '画面�
 var OFZA_NG = ['成約済みNG', '商談済みNG', '画面誘導NG', '送付1月以内NG'];
 
 // フォーム送信ツールの列（1行目が見出し・2行目からデータ）
-var FORM = { company: 1, url: 2, phone: 3, ready: 6, status: 7, sentAt: 8, reason: 9, target: 12, hubId: 13, ofza: 17 };
+var FORM = { company: 1, url: 2, phone: 3, subject: 4, body: 5, ready: 6, status: 7, sentAt: 8, reason: 9, target: 12, hubId: 13, ofza: 17 };
 // 一括送信ツールの列（2行目が見出し・3行目からデータ）
 var MAIL = { headerRow: 2, dataRow: 3, name: 1, phone: 2, url: 3, email: 4, form: 5, subject: 7, body: 8, approve: 9, done: 10, sentAt: 11, error: 12, state: 14, fuSubject: 15, fuBody: 16, fuDone: 17, hubId: 19, ofza: 20 };
 // 送付シートの「OFZA状況」列（統合ブックが書く。集計と、AI の本文作成の対象選びに使う）
@@ -104,6 +105,104 @@ function ofzaState_(r, k) {
   if (v && v !== '予定' && v !== '—') return OFZA_STATE.fail + '（' + v + '）';
   return '';
 }
+// ---- 本文の確かめ（v1.11）：空・短い・差し込みの残りがある本文は「本文あり」にしない（記載・送付に進めない）
+var BODY_MIN = 50;
+var BODY_PLACEHOLDER = /\{\{|\}\}|【\s*(会社名|医院名|店舗名|御社名|貴社名|担当者?名?|お名前|氏名|社名|名前)\s*】|○○|〇〇|●●|ＸＸ|XX様|＊＊|\[\s*(会社名|名前)\s*\]/;
+function bodyProblem_(subject, body, needSubject) {
+  var b = String(body || '').trim(), sj = String(subject || '').trim();
+  if (!b) return '本文が空';
+  if (needSubject && !sj) return '件名が空';
+  if (b.replace(/\s/g, '').length < BODY_MIN) return '本文が短い（' + BODY_MIN + '文字未満）';
+  if (BODY_PLACEHOLDER.test(b) || BODY_PLACEHOLDER.test(sj)) return '差し込みが残っている（' + ((b + sj).match(BODY_PLACEHOLDER) || [''])[0] + '）';
+  return '';
+}
+
+// ---- 雛形（v1.11）：「雛形」タブに名前付きで登録し、リストごと（「リストの雛形」タブ）→ 案件 → 設定の「既定の雛形」の順で選ぶ
+var TPL_HEADERS = ['雛形名', 'フォームの件名', 'フォームの本文', 'メールの件名', 'メールの本文', '追撃の件名', '追撃の本文', 'AIへの指示（任意）', '備考'];
+var LIST_TPL_HEADERS = ['リスト', '雛形名', '備考'];
+var TPL_HEADER = '雛形';
+var TPL_CACHE = null;
+// これまでフォーム送信ツールで使っていた雛形（送信者 酒井・A）。新しく「雛形」タブを作るときに1行目として入れ、設定の「既定の雛形」の初期値にする
+var TPL_SEED_NAME = 'これまでの雛形（酒井A）';
+var TPL_SEED = [TPL_SEED_NAME, "Yahoo!Japan【{ジャンル}】特集について", "{会社名}\n{宛名}\n\nお世話になっております。\n株式会社SSSの酒井と申します。\n\n現在、Yahoo!Japanにて新たに立ち上げております。\n【{ジャンル}】特集において、ぜひ{会社名}様を選出企業としてご紹介させていただきたく、ご連絡いたしました。\n\n────────────────────\n【本件の概要】\n\n・掲載内容：【{ジャンル}】特集へのご紹介\n・掲載先：  全国的にYahoo!Japanトップページでのご紹介を予定しております。\n・費用： 初期費用・固定費は一切頂かず、成果報酬のみでのご紹介となります。\n\n※本件は、広告枠やSEO・MEO対策、リスティング広告などのご案内ではございません。\n────────────────────\n\nまずは10〜20分ほど、掲載内容の概要をご説明できればと存じます。\nご都合がよろしければ、下記の日程調整URLよりご都合の良い日時をご選択いただけますでしょうか。\n\n▼オンライン面談・お電話の日程調整URL\nhttps://timerex.net/s/k.sakai_f10c_b138/197e276f\n\n※URLからのご調整が難しい場合は、本メールへのご返信にて候補日をいくつかお知らせいただけますと幸いです。\n\nご多忙のところ恐縮ですが、ご確認のほどよろしくお願いいたします。\n何卒よろしくお願いいたします。\n\n=====================================\n株式会社SSS\n営業部　課長\n酒井 海斗 sakai kaito\n〒150-0001\n東京都渋谷区神宮前6-23-4 桑野ビル\nTel：03-6670-2440\nFAX：03-6745-8439\nMail：k.sakai@sss-web.jp\nHP： https://sss-web.jp/\n=====================================", "Yahoo!Japan【{ジャンル}】特集について", "{会社名}\n{宛名}\n\nお世話になっております。\n株式会社SSSの酒井と申します。\n\n現在、Yahoo!Japanにて新たに立ち上げております。\n【{ジャンル}】特集において、ぜひ{会社名}様を選出企業としてご紹介させていただきたく、ご連絡いたしました。\n\n────────────────────\n【本件の概要】\n\n・掲載内容：【{ジャンル}】特集へのご紹介\n・掲載先：  全国的にYahoo!Japanトップページでのご紹介を予定しております。\n・費用： 初期費用・固定費は一切頂かず、成果報酬のみでのご紹介となります。\n\n※本件は、広告枠やSEO・MEO対策、リスティング広告などのご案内ではございません。\n────────────────────\n\nまずは10〜20分ほど、掲載内容の概要をご説明できればと存じます。\nご都合がよろしければ、下記の日程調整URLよりご都合の良い日時をご選択いただけますでしょうか。\n\n▼オンライン面談・お電話の日程調整URL\nhttps://timerex.net/s/k.sakai_f10c_b138/197e276f\n\n※URLからのご調整が難しい場合は、本メールへのご返信にて候補日をいくつかお知らせいただけますと幸いです。\n\nご多忙のところ恐縮ですが、ご確認のほどよろしくお願いいたします。\n何卒よろしくお願いいたします。\n\n=====================================\n株式会社SSS\n営業部　課長\n酒井 海斗 sakai kaito\n〒150-0001\n東京都渋谷区神宮前6-23-4 桑野ビル\nTel：03-6670-2440\nFAX：03-6745-8439\nMail：k.sakai@sss-web.jp\nHP： https://sss-web.jp/\n=====================================", '', '', "{会社名}・{ジャンル}・{宛名}を会社ごとに埋める。{ジャンル}はリストのジャンル（なければ HP から業種を1語で）。{宛名}は担当者名が分かれば「〇〇様」、分からなければ「ご担当者様」。それ以外の文面は変えない", 'フォーム送信ツールの初期の雛形をそのまま移したもの'];
+function templates_() {
+  if (TPL_CACHE) return TPL_CACHE;
+  var out = { byName: {}, byList: {} };
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var t = ss.getSheetByName(SH.tpl);
+  if (t && t.getLastRow() > 1) t.getRange(2, 1, t.getLastRow() - 1, TPL_HEADERS.length).getValues().forEach(function (v) { var n = String(v[0] || '').trim(); if (n) out.byName[n] = v; });
+  var l = ss.getSheetByName(SH.listTpl);
+  if (l && l.getLastRow() > 1) l.getRange(2, 1, l.getLastRow() - 1, 2).getValues().forEach(function (v) { var n = String(v[0] || '').trim().replace(LIST_PREFIX, ''); if (n && String(v[1] || '').trim()) out.byList[n] = String(v[1]).trim(); });
+  TPL_CACHE = out;
+  return out;
+}
+// その会社に使う雛形の名前（登録のない名前は「（雛形なし：名前）」）
+function templateFor_(r, cfg) {
+  var T = templates_();
+  var a = readAnkenCached_()[r.get('案件')] || {};
+  var name = T.byList[String(r.get('リスト') || '').trim()] || String(a.tpl || '').trim() || String((cfg || {})['既定の雛形'] || '').trim();
+  if (!name) return '（雛形なし）';
+  return T.byName[name] ? name : '（雛形なし：' + name + '）';
+}
+function setListTemplate_(list, name) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var l = setupTemplateTabs_(ss).list;
+  list = String(list || '').trim().replace(LIST_PREFIX, '');
+  if (!list) return '';
+  var last = l.getLastRow();
+  var v = last > 1 ? l.getRange(2, 1, last - 1, 1).getValues() : [];
+  for (var i = 0; i < v.length; i++) if (String(v[i][0]).trim().replace(LIST_PREFIX, '') === list) { l.getRange(i + 2, 2).setValue(name || ''); TPL_CACHE = null; return list; }
+  l.getRange(last + 1, 1, 1, 2).setValues([[list, name || '']]);
+  TPL_CACHE = null;
+  return list;
+}
+function setupTemplateTabs_(ss) {
+  var t = ss.getSheetByName(SH.tpl);
+  if (!t) {
+    t = ss.insertSheet(SH.tpl);
+    t.getRange(1, 1, 1, TPL_HEADERS.length).setValues([TPL_HEADERS]).setFontWeight('bold').setBackground('#e8eaed');
+    t.getRange(1, 1).setNote('1行に1つの雛形。雛形名で選びます。本文の差し込みは {会社名} {担当者名} などの {…} で書き、AI が会社ごとに埋めます（埋め残しがあると記載・送付に進みません）');
+    t.getRange(2, 1, 1, TPL_HEADERS.length).setValues([TPL_SEED]);
+    t.setFrozenRows(1);
+  }
+  var l = ss.getSheetByName(SH.listTpl);
+  if (!l) {
+    l = ss.insertSheet(SH.listTpl);
+    l.getRange(1, 1, 1, LIST_TPL_HEADERS.length).setValues([LIST_TPL_HEADERS]).setFontWeight('bold').setBackground('#e8eaed');
+    l.getRange(1, 1).setNote('リストの名前（「リスト：」のあと）と、そのリストの会社に使う雛形名。選んでいないリストは、案件タブの「雛形」→ 設定タブの「既定の雛形」の順で使います。変えても、もう本文ができている会社の本文は変わりません');
+    l.setFrozenRows(1);
+  }
+  return { tpl: t, list: l };
+}
+// 送付シートの「雛形」列：本文がまだの行（確認のみ）にだけ、いま使う雛形の名前を書く（本文ができた行は変えない）
+function writeTemplateNames_(sh, firstRow, hubCol, byId, headerRow, cfg) {
+  var last = sh.getLastRow();
+  if (last < firstRow) return 0;
+  var lc = Math.max(sh.getLastColumn(), 1);
+  var hs = sh.getRange(headerRow, 1, 1, lc).getDisplayValues()[0].map(function (x) { return String(x).trim(); });
+  var col = hs.indexOf(TPL_HEADER) + 1;
+  var ids = sh.getRange(firstRow, hubCol, last - firstRow + 1, 1).getValues();
+  var want = [];
+  ids.forEach(function (x, i) {
+    var key = String(x[0] || '').trim(); if (!key) return;
+    var r = byId[key.replace(/#DM$/, '')]; if (!r) return;
+    if (ofzaState_(r, sh.__mail ? 'メール' : /#DM$/.test(key) ? 'DM' : 'フォーム') !== OFZA_STATE.only) return;
+    if (composeMode_(cfg, r.get('案件')) === 'AI（ツールで作る）') return;
+    want.push({ i: i, name: templateFor_(r, cfg) });
+  });
+  if (!want.length) return 0;
+  if (col < 1) {
+    col = lc + 1; while (col > 1 && !hs[col - 2]) col--;
+    if (sh.getMaxColumns() < col) sh.insertColumnsAfter(sh.getMaxColumns(), col - sh.getMaxColumns());
+    sh.getRange(headerRow, col).setValue(TPL_HEADER).setFontWeight('bold');
+  }
+  var cur = sh.getRange(firstRow, col, last - firstRow + 1, 1).getValues();
+  var byVal = {}, n = 0;
+  want.forEach(function (w) { if (String(cur[w.i][0] || '') !== w.name) { (byVal[w.name] = byVal[w.name] || []).push(colLetter_(col) + (firstRow + w.i)); n++; } });
+  Object.keys(byVal).forEach(function (v) { setCells_(sh, byVal[v], v); });
+  return n;
+}
+
 // 送付シートの OFZA状況 列を書く（変わった行だけ、同じ値ごとにまとめて1回）
 function writeOfzaStates_(sh, firstRow, hubCol, col, byId, header, headerRow) {
   var last = sh.getLastRow();
@@ -141,8 +240,8 @@ var ASSIGN_HEADERS = ['本文の担当', '本文の期限'];
 var ASSIGN_STATS = { open: 0, overdue: 0 };
 function composeMode_(cfg, an) {
   var a = (an && readAnkenCached_()[an]) || {};
-  var m = String(a.compose || cfg['本文の作り方'] || 'AI（ツールで作る）');
-  return /人/.test(m) ? '人に頼む' : 'AI（ツールで作る）';
+  var m = String(a.compose || cfg['本文の作り方'] || 'AI（まとめて作る）');
+  return /人/.test(m) ? '人に頼む' : /ツール/.test(m) ? 'AI（ツールで作る）' : 'AI（まとめて作る）';
 }
 var ANKEN_CACHE = null;
 function readAnkenCached_() { if (!ANKEN_CACHE) ANKEN_CACHE = readAnken_(); return ANKEN_CACHE; }
@@ -340,11 +439,13 @@ function setupHub() {
       .setNote('B1 に案件名（案件タブの名前）を入れ、A2 から下に list-scraper の「表示中の行をコピー」を見出しごと貼ります。メニュー「統合ブック > 取込タブをマスターへ移す」か、10分ごとの自動実行で取り込みます。見出しの名前で列を判別するので、出力する項目や並びが違っても構いません');
     im.getRange(1, 3).setValue('← B1 に案件名。A2 から下に list-scraper の結果を見出しごと貼る');
   }
+  // 雛形・リストの雛形
+  setupTemplateTabs_(ss);
   // 案件
   var ak = sheet_(ss, SH.anken);
   if (!String(ak.getRange(1, 1).getValue()).trim()) {
     ak.getRange(1, 1, 1, ANKEN_HEADERS.length).setValues([ANKEN_HEADERS]).setFontWeight('bold').setBackground('#e8eaed');
-    ak.getRange(2, 1, 1, ANKEN_HEADERS.length).setValues([['全ジャンル', 'フォーム,メール,DM', '', '統合ブック', '統合ブック', '統合ブック', '', '', '', '例：手段の順番を「メール」だけにすると、メールだけで送ります', '', '']]);
+    ak.getRange(2, 1, 1, ANKEN_HEADERS.length).setValues([['全ジャンル', 'フォーム,メール,DM', '', '統合ブック', '統合ブック', '統合ブック', '', '', '', '例：手段の順番を「メール」だけにすると、メールだけで送ります', '', '', '']]);
     ak.getRange(1, 2).setNote('この案件で使う手段と順番。フォーム・メール・DM をカンマ区切りで（例：メール／フォーム,メール）');
     ak.getRange(1, 3).setNote('空なら設定タブの「送り方」。「送れなかった時だけ次へ」か「すべての手段を順に」');
     ak.setFrozenRows(1);
@@ -385,6 +486,7 @@ function setupHub() {
 /* ================================================================ 本体（10分ごと） */
 
 function run_() {
+  TPL_CACHE = null; ANKEN_CACHE = null;
   var res = withLock_(function () {
     var t0 = Date.now();
     var ctx = { t0: t0, cfg: readCfg_(), fetches: 0, notes: [], full: true };
@@ -1112,6 +1214,7 @@ function doPost(e) {
   return json_(api_(p));
 }
 function api_(p) {
+  TPL_CACHE = null; ANKEN_CACHE = null;
   var cfg = readCfg_();
   var token = String(cfg['合言葉（ツール連携）'] || '').trim();
   if (!token || String(p.token || '') !== token) return { ok: false, error: '合言葉が違います（統合ブックの設定タブ「合言葉（ツール連携）」を入れてください）' };
@@ -1123,7 +1226,7 @@ function api_(p) {
       var mt = masterTable_();
       var ctx = { cfg: cfg };
       var ss0 = SpreadsheetApp.getActiveSpreadsheet();
-      return { ok: true, version: HUB_VERSION, lists: listStats_(mt), bookId: ss0.getId(), bookUrl: ss0.getUrl ? ss0.getUrl() : '', modes: MODES, orders: ORDERS, sheets: sheetsFor_(ctx, 'すべて'), stopped: yes_(cfg['送付を止める（一括停止）']), ankens: countsByAnken_(mt, ctx).map(function (x) { return { name: x.name, stock: x.counts['未対応'], stages: x.counts, prepared: x.counts['OFZA問題なし・記載待ち'] + x.counts['OFZA記録済み・送付前'], unrecorded: x.counts['OFZA問題なし・記載待ち'], recorded: x.counts['OFZA記録済み・送付前'], waiting: x.counts['OFZA確認中'], sending: x.counts['送付中'], drafts: x.counts['下書き'], done: x.counts['送付済み'] + x.counts['追撃候補'] + x.counts['追撃対象'] + x.counts['追撃済み'], target: x.target, shortage: x.shortage, followupDue: x.followupDue, composeForm: x.work.composeForm || 0, composeMail: x.work.composeMail || 0, composeDm: x.work.composeDm || 0, sendForm: x.work.sendForm || 0, sendMail: x.work.sendMail || 0, sendDm: x.work.sendDm || 0, recordable: x.work.recordable || 0, sheets: sheetsFor_(ctx, x.name === '（案件なし）' ? '' : x.name), compose: composeMode_(cfg, x.name === '（案件なし）' ? '' : x.name) }; }), compose: composeMode_(cfg, ''), assign: assignStats_() };
+      return { ok: true, version: HUB_VERSION, lists: listStats_(mt), bookId: ss0.getId(), bookUrl: ss0.getUrl ? ss0.getUrl() : '', modes: MODES, orders: ORDERS, sheets: sheetsFor_(ctx, 'すべて'), stopped: yes_(cfg['送付を止める（一括停止）']), ankens: countsByAnken_(mt, ctx).map(function (x) { return { name: x.name, stock: x.counts['未対応'], stages: x.counts, prepared: x.counts['OFZA問題なし・記載待ち'] + x.counts['OFZA記録済み・送付前'], unrecorded: x.counts['OFZA問題なし・記載待ち'], recorded: x.counts['OFZA記録済み・送付前'], waiting: x.counts['OFZA確認中'], sending: x.counts['送付中'], drafts: x.counts['下書き'], done: x.counts['送付済み'] + x.counts['追撃候補'] + x.counts['追撃対象'] + x.counts['追撃済み'], target: x.target, shortage: x.shortage, followupDue: x.followupDue, composeForm: x.work.composeForm || 0, composeMail: x.work.composeMail || 0, composeDm: x.work.composeDm || 0, sendForm: x.work.sendForm || 0, sendMail: x.work.sendMail || 0, sendDm: x.work.sendDm || 0, recordable: x.work.recordable || 0, sheets: sheetsFor_(ctx, x.name === '（案件なし）' ? '' : x.name), compose: composeMode_(cfg, x.name === '（案件なし）' ? '' : x.name) }; }), compose: composeMode_(cfg, ''), assign: assignStats_(), templates: Object.keys(templates_().byName), listTemplates: templates_().byList };
     }
     // 管理ツールから：案件・件数・流し方を指定して流す（ダッシュボードの「実行する」と同じ）
     if (p.action === 'release') {
@@ -1183,6 +1286,19 @@ function api_(p) {
       mtR.flush();
       if (nR) log_('ツール連携', 'OFZA に記載できなかった ' + nR + '件を「要確認」にしました（送っていません）');
       return { ok: true, failed: nR };
+    }
+    // 雛形（v1.11）：名前の一覧とリストごとの選択／リストの雛形を変える
+    if (p.action === 'templates') {
+      setupTemplateTabs_(SpreadsheetApp.getActiveSpreadsheet());
+      var T = templates_();
+      return { ok: true, names: Object.keys(T.byName), byList: T.byList, def: String(cfg['既定の雛形'] || '') };
+    }
+    if (p.action === 'setListTemplate') {
+      var T2 = templates_();
+      if (p.template && !T2.byName[p.template]) return { ok: false, error: '雛形「' + p.template + '」が「雛形」タブにありません' };
+      var ln = setListTemplate_(p.list, p.template || '');
+      log_('設定', 'リスト「' + ln + '」の雛形を「' + (p.template || '（なし）') + '」にしました（本文がまだの会社から使います）');
+      return { ok: true, list: ln, template: p.template || '' };
     }
     if (p.action === 'addList') {
       var t2 = ensureListTab_(p.name);
@@ -1697,7 +1813,7 @@ function labelTools_(mt, ctx) {
   var byId = {};
   mt.rows.forEach(function (r) { if (r.get('管理ID')) byId[r.get('管理ID')] = r; });
   var seen = {}, n = 0;
-  ASSIGN_STATS = { open: 0, overdue: 0 }; ANKEN_CACHE = null;
+  ASSIGN_STATS = { open: 0, overdue: 0 }; ANKEN_CACHE = null; TPL_CACHE = null;
   [''].concat(Object.keys(ankens_(ctx))).forEach(function (an) {
     Object.keys(CH).forEach(function (k) {
       var t = toolFor_(ctx, k, an);
@@ -1730,7 +1846,7 @@ function readAnken_() {
   for (var i = 1; i < v.length; i++) {
     var name = g(v[i], '案件名');
     if (!name) continue;
-    out[name] = { order: g(v[i], '手段の順番'), mode: g(v[i], '送り方'), formTab: g(v[i], 'フォーム送信タブ'), dmTab: g(v[i], 'DM送信タブ'), mailTab: g(v[i], 'メール送信シート'), target: g(v[i], 'ストック目標'), followup: g(v[i], 'メールの追撃'), followupDays: g(v[i], '追撃までの営業日'), compose: g(v[i], '本文の作り方'), composer: g(v[i], '本文の担当') };
+    out[name] = { order: g(v[i], '手段の順番'), mode: g(v[i], '送り方'), formTab: g(v[i], 'フォーム送信タブ'), dmTab: g(v[i], 'DM送信タブ'), mailTab: g(v[i], 'メール送信シート'), target: g(v[i], 'ストック目標'), followup: g(v[i], 'メールの追撃'), followupDays: g(v[i], '追撃までの営業日'), compose: g(v[i], '本文の作り方'), composer: g(v[i], '本文の担当'), tpl: g(v[i], '雛形') };
   }
   return out;
 }
@@ -1829,7 +1945,11 @@ function formTool_(bookId, tab) {
         var k = dm ? 'DM' : 'フォーム';
         var st = String(x[FORM.status - 1] || '').trim();
         if (!st) return;
-        if (st === HOLD) st = x[FORM.ready - 1] === true ? HOLD + '（本文あり）' : HOLD;
+        if (st === HOLD && x[FORM.ready - 1] === true) {
+          var bp = dm ? (String(x[FORM.body - 1] || '').trim() ? '' : '本文が空') : bodyProblem_(x[FORM.subject - 1], x[FORM.body - 1], false);
+          if (bp) { if (r.get('理由・メモ') !== k + '：本文を確かめてください（' + bp + '）') { r.set('理由・メモ', k + '：本文を確かめてください（' + bp + '）'); r.set('最終更新', new Date()); n++; } }
+          else st = HOLD + '（本文あり）';
+        }
         var cur = r.get(CH[k].cell);
         if (cur === st || cur === '中止' || /^不要/.test(cur)) return;
         r.set(CH[k].cell, st);
@@ -1842,7 +1962,7 @@ function formTool_(bookId, tab) {
       });
       return n;
     },
-    label: function (byId, cfg) { var n = writeOfzaStates_(sh, 2, FORM.hubId, FORM.ofza, byId, OFZA_STATE_HEADER, 1); writeAssignees_(sh, 2, FORM.hubId, byId, 1, cfg || {}); return n; },
+    label: function (byId, cfg) { var n = writeOfzaStates_(sh, 2, FORM.hubId, FORM.ofza, byId, OFZA_STATE_HEADER, 1); writeAssignees_(sh, 2, FORM.hubId, byId, 1, cfg || {}); writeTemplateNames_(sh, 2, FORM.hubId, byId, 1, cfg || {}); return n; },
     // 送信待ちで本文ができている行の G を空にして、送信の対象に戻す（古い順に最大 limit 件）
     release: function (keys, limit) {
       var want = {}; keys.forEach(function (k, i) { want[k] = i; });
@@ -1885,7 +2005,7 @@ function mailTool_(bookId, tab) {
   if (!hubHead) sh.getRange(MAIL.headerRow, MAIL.hubId).setValue(HUB_ID_HEADER).setFontWeight('bold');
   sh.__mail = true;
   return {
-    label: function (byId, cfg) { var n = writeOfzaStates_(sh, MAIL.dataRow, MAIL.hubId, MAIL.ofza, byId, OFZA_STATE_HEADER, MAIL.headerRow); writeAssignees_(sh, MAIL.dataRow, MAIL.hubId, byId, MAIL.headerRow, cfg || {}); return n; },
+    label: function (byId, cfg) { var n = writeOfzaStates_(sh, MAIL.dataRow, MAIL.hubId, MAIL.ofza, byId, OFZA_STATE_HEADER, MAIL.headerRow); writeAssignees_(sh, MAIL.dataRow, MAIL.hubId, byId, MAIL.headerRow, cfg || {}); writeTemplateNames_(sh, MAIL.dataRow, MAIL.hubId, byId, MAIL.headerRow, cfg || {}); return n; },
     append: function (rows) {
       var start = Math.max(lastDataRow_(sh, [MAIL.name, MAIL.email], MAIL.dataRow) + 1, MAIL.dataRow);
       var need = start + rows.length - 1;
@@ -1918,7 +2038,9 @@ function mailTool_(bookId, tab) {
         var done = String(x[MAIL.done - 1] || '').trim() === '済み';
         var err = String(x[MAIL.error - 1] || '').trim();
         var held = !done && !err && String(x[MAIL.approve - 1] || '').trim() !== '承認';
-        var st = done ? '送信済み' : err ? 'エラー' : held && String(x[MAIL.body - 1] || '').trim() ? HOLD + '（本文あり）' : '';
+        var bpm = held && String(x[MAIL.body - 1] || '').trim() ? bodyProblem_(x[MAIL.subject - 1], x[MAIL.body - 1], true) : '';
+        if (bpm && r.get('理由・メモ') !== 'メール：本文を確かめてください（' + bpm + '）') { r.set('理由・メモ', 'メール：本文を確かめてください（' + bpm + '）'); r.set('最終更新', new Date()); n++; }
+        var st = done ? '送信済み' : err ? 'エラー' : held && String(x[MAIL.body - 1] || '').trim() && !bpm ? HOLD + '（本文あり）' : '';
         if (!st) return;
         var cur = r.get('メール');
         if (cur === st || cur === '中止' || /^不要/.test(cur)) return;
