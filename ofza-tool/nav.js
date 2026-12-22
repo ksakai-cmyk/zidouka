@@ -1,9 +1,9 @@
-// 一次確認（v1.7.0）：全件ナビ（OFZA の写し・約86万件）で、統合ブックが取り込んだ会社を先に確かめる
+// 一次確認（v1.7.0）：全件ナビ（OFZA の写し・約86万件）で、ハブが取り込んだ会社を先に確かめる
 //
-// ・全件ナビは統合ブック（ハブ）経由で読む（読むだけ）。名前・店舗名・電話・ID の索引をこの拡張機能の中（IndexedDB）に持つ
+// ・全件ナビはハブ（ハブ）経由で読む（読むだけ）。名前・店舗名・電話・ID の索引をこの拡張機能の中（IndexedDB）に持つ
 // ・判定は固定モードと同じ fixedJudge（同じ照合・同じ履歴の読み方）。OFZA の検索・読み込みの代わりに、写しを使う
 // ・ToDo タブ・OFZA への書き込みは使わない（写しにないため）。送る直前の OFZA の確認と記載は今までどおり OFZA で行う
-// ・どの会社を確かめるかは統合ブックが配る（2台で同じ会社を取らない）。結果は統合ブックの「一次確認」列に返す
+// ・どの会社を確かめるかはハブが配る（2台で同じ会社を取らない）。結果はハブの「一次確認」列に返す
 
 const NAV_DB = 'ofza-nav';
 const navIndex = {ready: false, date: '', count: 0, names: '', starts: null, ids: null, part: null, row: null, group: null, groups: [], parts: [], phK: null, phI: null, syncedAt: 0};
@@ -14,18 +14,18 @@ function navHub() {
 }
 async function navHubCall(payload, tries = 3) {
   const h = navHub();
-  if (!h.url || !h.token) throw new Error('統合ブックのつなぎ先が入っていません（営業オートの zip で入れ直してください）');
+  if (!h.url || !h.token) throw new Error('ハブのつなぎ先が入っていません（配った zip で入れ直してください）');
   let last = null;
   for (let i = 0; i < tries; i++) {
     try {
       const r = await fetch(h.url, {method: 'POST', headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify({...payload, token: h.token}), redirect: 'follow'});
       const j = await r.json();
       if (j && j.ok === false && j.busy && i < tries - 1) { await new Promise(r2 => setTimeout(r2, 3000 * (i + 1))); continue; }
-      if (j && j.ok === false) throw new Error('統合ブック：' + (j.error || '失敗'));
+      if (j && j.ok === false) throw new Error('ハブ：' + (j.error || '失敗'));
       return j;
-    } catch (e) { last = e; if (/統合ブック：/.test(String(e && e.message))) throw e; await new Promise(r2 => setTimeout(r2, 2000 * (i + 1))); }
+    } catch (e) { last = e; if (/ハブ：/.test(String(e && e.message))) throw e; await new Promise(r2 => setTimeout(r2, 2000 * (i + 1))); }
   }
-  throw last || new Error('統合ブックに接続できません');
+  throw last || new Error('ハブに接続できません');
 }
 
 // ------------------------------------------------------------------ 索引
@@ -196,7 +196,7 @@ class NavOfza extends Ofza {
   }
 }
 
-// ------------------------------------------------------------------ 一次確認を回す（統合ブックから受け取り → 判定 → 返す）
+// ------------------------------------------------------------------ 一次確認を回す（ハブから受け取り → 判定 → 返す）
 async function firstRunOnce(settings, opts = {}) {
   const t0 = Date.now(), budget = opts.budgetMs || 4 * 60e3, out = {done: 0, ok: 0, ng: 0, hold: 0, errors: []};
   const progress = opts.progress || (() => {});

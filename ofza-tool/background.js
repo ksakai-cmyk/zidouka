@@ -110,7 +110,7 @@ startupOnce();
 firstSchedule();
 
 // ------------------------------------------------------------------ 一次確認（全件ナビ）v1.7.0
-// 統合ブックのつなぎ先が入っていれば、2分ごとに統合ブックの「一次確認まだ」の会社を全件ナビで確かめて返す。
+// ハブのつなぎ先が入っていれば、2分ごとにハブの「一次確認まだ」の会社を全件ナビで確かめて返す。
 // OFZA には接続しない（送る直前の OFZA の確認と記載は今までどおり）。止めたいときは first_enabled を false に
 const FIRST_ALARM = 'ofza-first';
 async function firstSchedule() {
@@ -120,7 +120,7 @@ async function firstSchedule() {
   if (!cur) await chrome.alarms.create(FIRST_ALARM, {periodInMinutes: 2, delayInMinutes: 1});
 }
 async function firstNow(trigger) {
-  if (!navHub().url) return {state: 'off', message: '統合ブックのつなぎ先が入っていません'};
+  if (!navHub().url) return {state: 'off', message: 'ハブのつなぎ先が入っていません'};
   if ((await store.get('first_enabled')) === false && trigger !== 'manual') return {state: 'off'};
   if (!(await authLoggedIn())) return {state: 'locked', message: 'OFZA 照合ツールにログインしていないため、一次確認は止めています'};
   return navigator.locks.request('ofza-first', {ifAvailable: true}, async (lock) => {
