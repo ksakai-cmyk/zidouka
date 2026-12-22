@@ -42,7 +42,7 @@ const zen = mb.insertSheet('全ジャンル');
 G.setupHub();
 const cfg = hub.getSheetByName('設定');
 const cfgSet = (k, v) => { const keys = cfg.getRange(1, 1, cfg.getLastRow(), 1).getValues(); cfg.put(keys.findIndex((r) => r[0] === k) + 1, 2, v); };
-cfgSet('フォーム送信ブックID', FORM_ID); cfgSet('メール送信ブックID', MAIL_ID); cfgSet('HPからInstagramを探す', 'いいえ'); cfgSet('営業お断りの文面を確認する', 'いいえ');
+cfgSet('フォーム送信ブックID', FORM_ID); cfgSet('メール送信ブックID', MAIL_ID); cfgSet('HPからInstagramを探す', 'いいえ'); cfgSet('営業お断りの文面を確認する', 'いいえ'); cfgSet('重複を照合する既存ブックID', ''); // 既存ブックの照合は hub のテストで確かめる（ここでは開けるブックがない）
 // 本物と同じく、初期設定で各ツールのブックに「統合ブック」タブを作る
 assert.strictEqual(G.ensureToolTabs_(G.readCfg_()).length, 2);
 const fs1 = fb.getSheetByName('統合ブック'), ms = mb.getSheetByName('統合ブック');
