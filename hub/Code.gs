@@ -3000,7 +3000,7 @@ function updateTargets_(mt, ctx) {
     var st = r.get('状況');
     // 送った会社は外す（送付から1か月で新しい行が未対応に戻り、一次確認を通ればまた入る）
     var flowing = (st === 'OFZA待ち' || st === '送付中') && ['送付済み', '追撃候補', '追撃対象', '追撃済み'].indexOf(stage_(r)) < 0;
-    if (!(st === '未対応' && r.get('一次確認') === '対応できる') && !(flowing && r.get('一次確認'))) return;
+    if (!(st === '未対応' && r.get('一次確認') === '対応できる') && !flowing) return;   // 流し中は一次確認の前に流した会社（OFZA で確認済み）も入れる
     var l = r.get('リスト') || '取込タブ';
     var last = '';
     Object.keys(CH).forEach(function (c) { if (r.get(CH[c].cell) === '送信済み') { var t = toDate_(r.get(CH[c].at)); if (t) { var x = fmtDate_(t); if (x > last) last = x; } } });
