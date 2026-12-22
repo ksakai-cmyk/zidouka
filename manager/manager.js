@@ -328,7 +328,7 @@ function alertMsg(t) { $('job').innerHTML = `<div class="warn">${esc(t)}</div>` 
 async function dbgText() {
   const { mgr_debug: d, mgr_job: job, mgr_log: logs } = await chrome.storage.local.get(['mgr_debug', 'mgr_job', 'mgr_log']);
   const t = (x) => new Date(x).toLocaleString('ja-JP');
-  const lines = ['営業オート管理 デバッグ情報 ' + t(Date.now()) + '　v' + chrome.runtime.getManifest().version, '', '■ いまの指示', JSON.stringify(job || null, null, 1), '', '■ 記録（新しい順・50件）'];
+  const lines = ['営業オート管理 デバッグ情報 ' + t(Date.now()) + '　' + (chrome.runtime.getManifest().bundleVersion ? '営業オート v' + chrome.runtime.getManifest().bundleVersion + '（管理 v' + chrome.runtime.getManifest().version + '）' : 'v' + chrome.runtime.getManifest().version), '', '■ いまの指示', JSON.stringify(job || null, null, 1), '', '■ 記録（新しい順・50件）'];
   (logs || []).slice(0, 50).forEach((l) => lines.push(t(l.at) + (l.warn ? ' ！' : '　') + l.text));
   lines.push('', '■ 統合ブック・ツールへの指示と返事（新しい順）');
   (d || []).slice().reverse().forEach((e) => lines.push(t(e.at) + ' [' + e.kind + '] ' + JSON.stringify(e.data).slice(0, 1500)));

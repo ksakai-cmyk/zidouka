@@ -81,7 +81,7 @@
       const rt = real.runtime;
       const ro = {
         getURL: (p) => rt.getURL(prefixPath(p)),
-        getManifest: () => JSON.parse(JSON.stringify(manifest)),
+        getManifest: () => { const m = JSON.parse(JSON.stringify(manifest)); try { m.bundleVersion = rt.getManifest().version; } catch (e) { /* 単独で入れたとき */ } return m; },
         sendMessage(...args) {
           let cb = typeof args[args.length - 1] === 'function' ? args.pop() : null;
           if (typeof args[0] === 'string' && args.length >= 2) {

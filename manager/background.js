@@ -215,7 +215,8 @@ async function afterRecord(rec) {
       if (r.failed) await log(`OFZA に記載できなかった ${r.failed}件は送らずに「要確認」にしました`, true);
     } catch (e) { await log('統合ブックに記載の結果を伝えられません：' + e.message, true); }
   } else {
-    await log('OFZA への送付の記載ができませんでした' + (rec && rec.message ? '：' + rec.message : '') + '。記載していない会社には送りません', true);
+    const why = rec && rec.message ? '：' + rec.message : rec && rec.state === 'starting' ? '：OFZA 照合ツールの画面が記載を始めませんでした（OFZA 照合ツールのタブが開いているか、ログインしているか、確認の画面で止まっていないかを見てください）' : '';
+    await log('OFZA への送付の記載ができませんでした' + why + '。記載していない会社には送らず、記載待ちのままにしました（OFZA 照合ツールを確かめてから、もう一度流すと頼み直します）', true);
   }
   await hubRun(null);
 }

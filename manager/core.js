@@ -191,7 +191,9 @@ var MGR = (function () {
     if (step.tool === 'ofza' && step.cmd === 'runNow') return since > 10000 && !status.running;
     if (step.tool === 'ofza' && step.cmd === 'record') {
       const r = status.record;
-      return !!(r && r.at >= (step.recordAt || 0) && /^(done|error|busy)$/.test(r.state));
+      if (r && r.at >= (step.recordAt || 0) && /^(done|error|busy)$/.test(r.state)) return true;
+      // 画面が記載を始めないまま（OFZA 照合ツールの画面が開けない・別の画面で止まっている）：3分で見切る。記載はしていないので、会社は記載待ちのまま次の回に回る
+      return !!(r && r.state === 'starting' && now - (r.at || 0) > RECORD_START_MS);
     }
     return true;
   }
@@ -206,6 +208,7 @@ var MGR = (function () {
     const o = {}; k.forEach((x) => { o[x] = sumOf(ankens, anken, x); });
     return o;
   }
+  const RECORD_START_MS = 3 * 60000; // OFZA の記載を頼んでから、画面が始めるまで待つ時間
   // ツールが手を空けているか。active は管理ツールが出した最後の指示
   function toolBusy(tool, status, active, now) {
     if (active && !active.done && now - (active.startedAt || 0) < 20000) return true; // 出したばかり（まだ状態に出ていない）
@@ -214,7 +217,7 @@ var MGR = (function () {
     if (tool === 'mail') return !!(status.last && status.last.state === 'running' && now - (status.last.at || 0) < 3 * 3600000);
     if (tool === 'ofza') {
       const r = status.record;
-      return !!(status.running || (r && /^(starting|running)$/.test(r.state) && now - (r.at || 0) < 2 * 3600000));
+      return !!(status.running || (r && ((r.state === 'running' && now - (r.updatedAt || r.at || 0) < 2 * 3600000) || (r.state === 'starting' && now - (r.at || 0) < RECORD_START_MS))));
     }
     return false;
   }
