@@ -1286,7 +1286,7 @@ function refreshExistingIndex_(ctx) {
     for (var k = 0; k < sheets.length; k++) {
       var sh = sheets[k], name = sh.getName();
       var tag = ids[b] + '|' + name;
-      if (st.read.indexOf(tag) >= 0 || name === '統合ブック') continue;
+      if (st.read.indexOf(tag) >= 0 || /^統合ブック/.test(name)) continue;
       if (late_(ctx)) { p.setProperty('existIndex', JSON.stringify(st)); ctx.more = true; return '既存ブックを照合用に読み込み中（' + st.read.length + 'タブ済み）'; }
       st.read.push(tag);
       var lr = sh.getLastRow(), lc = Math.min(sh.getLastColumn(), 40);
